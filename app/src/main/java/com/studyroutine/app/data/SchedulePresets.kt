@@ -419,10 +419,10 @@ object SchedulePresets {
             title = "영어 영단어 · 구문 독해",
             subject = SubjectTag.ENGLISH,
             unitLabel = "Day",
-            completedUnits = 0,
-            totalUnits = 60,
+            completedUnits = 6,
+            totalUnits = 30,
             targetDateIso = "2027-02-28",
-            note = "매일 1.5~2h 암기·구문 해석"
+            note = "워드마스터 고등 Basic 30 DAY · 1,200단어 (매일 1.5~2h)"
         )
     )
 

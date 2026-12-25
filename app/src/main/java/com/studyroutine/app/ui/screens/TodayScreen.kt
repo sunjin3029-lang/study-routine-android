@@ -84,7 +84,8 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TodayScreen(
     viewModel: StudyViewModel,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    onOpenVoca: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
@@ -205,7 +206,8 @@ fun TodayScreen(
                 onToggleComplete = { viewModel.toggleBlockCompleted(selectedDate, block) },
                 onToggleTimer = { viewModel.startOrStopBlockTimer(selectedDate, block.id) },
                 onQuickAdd10Min = { viewModel.adjustBlockMinutes(selectedDate, block.id, 10) },
-                onEditClick = { editingBlock = block }
+                onEditClick = { editingBlock = block },
+                onOpenVoca = if (block.subject == com.studyroutine.app.data.SubjectTag.ENGLISH || block.subject == com.studyroutine.app.data.SubjectTag.MIXED_KOR_ENG) onOpenVoca else null
             )
         }
     }
@@ -631,7 +633,8 @@ private fun TimelineBlockCard(
     onToggleComplete: () -> Unit,
     onToggleTimer: () -> Unit,
     onQuickAdd10Min: () -> Unit,
-    onEditClick: () -> Unit
+    onEditClick: () -> Unit,
+    onOpenVoca: (() -> Unit)? = null
 ) {
     val colors = subjectColors(block.subject)
     val isRunning = runningElapsedSec != null
@@ -826,6 +829,22 @@ private fun TimelineBlockCard(
                                 contentDescription = "기록 편집",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    if (onOpenVoca != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onOpenVoca,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "단어 암기 시작 (보카마스터)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = StudyPalette.MathBlue
                             )
                         }
                     }

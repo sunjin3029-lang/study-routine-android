@@ -20,6 +20,11 @@ import com.studyroutine.app.data.StarredItem
 import com.studyroutine.app.data.StudyRepository
 import com.studyroutine.app.data.SubjectTag
 import com.studyroutine.app.data.TimerSource
+import com.studyroutine.app.data.VocaExamRecord
+import com.studyroutine.app.data.VocaReviewEngine
+import com.studyroutine.app.data.VocaState
+import com.studyroutine.app.data.VocaWord
+import com.studyroutine.app.data.VocaWrongEntry
 import com.studyroutine.app.notification.StudyAlarmScheduler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +40,8 @@ import java.util.UUID
 class StudyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = StudyRepository(application)
+
+    val baseVocaWords: List<VocaWord> = VocaReviewEngine.loadBaseWords(application)
 
     private val _state = MutableStateFlow(repository.load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -54,6 +61,22 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                 _nowTime.value = LocalTime.now()
                 _nowEpochMs.value = System.currentTimeMillis()
                 delay(1000L)
+            }
+        }
+        // Safe migration: ensure course_english reflects at least the synced passed DAYs (e.g. DAY 1~6)
+        val syncedCount = _state.value.vocaState.syncedPassedDays.size
+        if (syncedCount > 0) {
+            val eng = _state.value.courses.firstOrNull { it.id == "course_english" }
+            if (eng != null && eng.completedUnits < syncedCount) {
+                updateState { current ->
+                    current.copy(
+                        courses = current.courses.map { c ->
+                            if (c.id == "course_english") {
+                                c.copy(completedUnits = syncedCount.coerceAtMost(c.totalUnits))
+                            } else c
+                        }
+                    )
+                }
             }
         }
         rescheduleTodayAlarms(_state.value)
@@ -453,13 +476,234 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         val pattern = currentState.dailyRecords[today.toString()]?.pattern
             ?: SchedulePresets.defaultPatternFor(today)
         val pendingHoles = currentState.blankHoles.count { it.recheckedDateIso == null }
+        val dueVocaDays = VocaReviewEngine.dueDays(currentState.vocaState.examHistory, today).map { it.day }
         StudyAlarmScheduler.rescheduleForDate(
             context = getApplication(),
             date = today,
             pattern = pattern,
             settings = currentState.alarmSettings,
-            pendingHoleCount = pendingHoles
+            pendingHoleCount = pendingHoles,
+            dueVocaDays = dueVocaDays
         )
+    }
+
+    // ---- Native 보카마스터 Module Actions ----
+
+    fun allVocaWords(current: AppState = _state.value): List<VocaWord> =
+        baseVocaWords + current.vocaState.customWords
+
+    fun toggleVocaStar(wordId: String) {
+        updateState { current ->
+            val nextStars = if (wordId in current.vocaState.starredWordIds) {
+                current.vocaState.starredWordIds - wordId
+            } else {
+                current.vocaState.starredWordIds + wordId
+            }
+            current.copy(vocaState = current.vocaState.copy(starredWordIds = nextStars))
+        }
+    }
+
+    fun addVocaStars(wordIds: Collection<String>) {
+        if (wordIds.isEmpty()) return
+        updateState { current ->
+            current.copy(
+                vocaState = current.vocaState.copy(
+                    starredWordIds = current.vocaState.starredWordIds + wordIds
+                )
+            )
+        }
+    }
+
+    fun addCustomVocaWords(bulkText: String): Int {
+        val added = mutableListOf<VocaWord>()
+        val now = System.currentTimeMillis()
+        bulkText.lineSequence().forEachIndexed { idx, line ->
+            val t = line.trim()
+            if (t.isEmpty()) return@forEachIndexed
+            val parts = if (t.contains("/")) t.split("/") else t.split("\t")
+            if (parts.size >= 2) {
+                val en = parts[0].trim()
+                val ko = parts.drop(1).joinToString("/").trim()
+                if (en.isNotEmpty() && ko.isNotEmpty()) {
+                    added.add(
+                        VocaWord(
+                            id = "c_${now}_$idx",
+                            day = 0,
+                            en = en,
+                            ko = ko,
+                            isCustom = true
+                        )
+                    )
+                }
+            }
+        }
+        if (added.isNotEmpty()) {
+            updateState { current ->
+                current.copy(
+                    vocaState = current.vocaState.copy(
+                        customWords = current.vocaState.customWords + added
+                    )
+                )
+            }
+        }
+        return added.size
+    }
+
+    private fun addEnglishStudySecondsIfTimerIdle(date: LocalDate, elapsedSec: Long): Long {
+        if (elapsedSec <= 0L) return 0L
+        val dateIso = date.toString()
+        val pattern = recordFor(date).pattern
+        val studyBlocks = SchedulePresets.blocksFor(pattern).filter { it.kind == BlockKind.STUDY }
+        val engBlock = studyBlocks.firstOrNull { it.subject == SubjectTag.ENGLISH }
+            ?: studyBlocks.firstOrNull { it.subject == SubjectTag.MIXED_KOR_ENG }
+            ?: studyBlocks.firstOrNull()
+            ?: return 0L
+
+        // Prevent double counting if the user is already running a timer on the English block
+        val active = _state.value.activeTimer
+        if (active != null && active.dateIso == dateIso && active.blockId == engBlock.id) {
+            return 0L
+        }
+
+        updateDailyRecord(date) { record ->
+            val prev = record.blockProgress[engBlock.id] ?: BlockProgress()
+            val updated = prev.copy(actualSeconds = prev.actualSeconds + elapsedSec)
+            record.copy(blockProgress = record.blockProgress + (engBlock.id to updated))
+        }
+        return elapsedSec
+    }
+
+    fun completeVocaFlashcardSession(
+        days: Set<Int>,
+        includeCustom: Boolean,
+        totalCount: Int,
+        knownCount: Int,
+        elapsedSec: Long
+    ): String {
+        val today = LocalDate.now()
+        val todayIso = today.toString()
+        val addedSec = addEnglishStudySecondsIfTimerIdle(today, elapsedSec)
+        val label = VocaReviewEngine.formatDaySetLabel(days, includeCustom)
+        var awardedDay = false
+
+        updateState { current ->
+            val shouldAward = current.vocaState.lastStudyAwardDateIso != todayIso
+            val nextVoca = if (shouldAward) {
+                current.vocaState.copy(lastStudyAwardDateIso = todayIso)
+            } else {
+                current.vocaState
+            }
+            val nextCourses = if (shouldAward) {
+                awardedDay = true
+                current.courses.map { c ->
+                    if (c.id == "course_english") {
+                        c.copy(completedUnits = (c.completedUnits + 1).coerceAtMost(c.totalUnits))
+                    } else c
+                }
+            } else current.courses
+
+            val nextLogs = if (shouldAward) {
+                val entry = ProgressLogEntry(
+                    dateIso = todayIso,
+                    courseId = "course_english",
+                    courseTitle = "영어 영단어 · 구문 독해",
+                    deltaUnits = 1,
+                    rangeText = "보카마스터 회독 ($label)",
+                    understandingPct = if (totalCount > 0) ((knownCount * 100) / totalCount) else 70,
+                    memo = "$totalCount 단어 중 $knownCount 개 암기 완료"
+                )
+                listOf(entry) + current.progressLogs
+            } else current.progressLogs
+
+            current.copy(vocaState = nextVoca, courses = nextCourses, progressLogs = nextLogs)
+        }
+
+        val timePart = if (addedSec > 0L) "순공 +${SchedulePresets.formatSecondsKorean(addedSec)}" else "진행 중 타이머에 포함"
+        val dayPart = if (awardedDay) " · 영어 진도 +1 Day" else ""
+        return "$timePart$dayPart 반영됨"
+    }
+
+    fun completeVocaExam(
+        title: String,
+        type: String,
+        days: List<Int>,
+        isRetry: Boolean,
+        correct: Int,
+        total: Int,
+        elapsedSec: Long,
+        wrongs: List<VocaWrongEntry>
+    ): Pair<VocaExamRecord, String> {
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        val todayIso = today.toString()
+        val score = if (total > 0) kotlin.math.round((correct.toDouble() / total.toDouble()) * 100.0).toInt() else 0
+        val record = VocaExamRecord(
+            id = "h_${System.currentTimeMillis()}",
+            date = now.format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm")),
+            dateKey = todayIso,
+            title = title,
+            type = type,
+            score = score,
+            correct = correct,
+            total = total,
+            duration = VocaReviewEngine.formatMmSs(elapsedSec),
+            durationSec = elapsedSec,
+            days = days.distinct().sorted(),
+            isRetry = isRetry,
+            wrongs = wrongs
+        )
+
+        val addedSec = addEnglishStudySecondsIfTimerIdle(today, elapsedSec)
+        var addedUnits = 0
+
+        updateState { current ->
+            val passed = !isRetry && score >= VocaReviewEngine.PASS_SCORE
+            val newPassedDays = if (passed) {
+                record.days.filter { it !in current.vocaState.syncedPassedDays }
+            } else emptyList()
+
+            val nextSynced = current.vocaState.syncedPassedDays + newPassedDays
+            val awardReviewDay = passed && newPassedDays.isEmpty() && current.vocaState.lastStudyAwardDateIso != todayIso
+            val nextAwardDate = if (awardReviewDay) todayIso else current.vocaState.lastStudyAwardDateIso
+            addedUnits = if (newPassedDays.isNotEmpty()) newPassedDays.size else if (awardReviewDay) 1 else 0
+
+            val nextCourses = if (addedUnits > 0) {
+                current.courses.map { c ->
+                    if (c.id == "course_english") {
+                        c.copy(completedUnits = (c.completedUnits + addedUnits).coerceAtMost(c.totalUnits))
+                    } else c
+                }
+            } else current.courses
+
+            val nextLogs = if (addedUnits > 0) {
+                val entry = ProgressLogEntry(
+                    dateIso = todayIso,
+                    courseId = "course_english",
+                    courseTitle = "영어 영단어 · 구문 독해",
+                    deltaUnits = addedUnits,
+                    rangeText = "보카마스터 시험 ($title)",
+                    understandingPct = score,
+                    memo = "$correct/$total 정답 · ${record.duration}"
+                )
+                listOf(entry) + current.progressLogs
+            } else current.progressLogs
+
+            current.copy(
+                vocaState = current.vocaState.copy(
+                    examHistory = listOf(record) + current.vocaState.examHistory,
+                    syncedPassedDays = nextSynced,
+                    lastStudyAwardDateIso = nextAwardDate
+                ),
+                courses = nextCourses,
+                progressLogs = nextLogs
+            )
+        }
+
+        rescheduleTodayAlarms(_state.value)
+
+        val timePart = if (addedSec > 0L) "순공 +${SchedulePresets.formatSecondsKorean(addedSec)}" else "진행 중 타이머에 포함"
+        val dayPart = if (addedUnits > 0) " · 영어 진도 +$addedUnits Day" else ""
+        return record to "$timePart$dayPart 반영됨"
     }
 
     fun exportBackupJson(): String {

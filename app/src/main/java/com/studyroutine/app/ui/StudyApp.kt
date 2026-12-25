@@ -63,6 +63,7 @@ fun StudyApp(
     val nowEpochMs by viewModel.nowEpochMs.collectAsState()
 
     var currentTab by rememberSaveable { mutableStateOf(StudyTab.TODAY) }
+    var routineSubTab by rememberSaveable { mutableStateOf(0) }
     var askedPermissionOnce by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -141,11 +142,22 @@ fun StudyApp(
         when (currentTab) {
             StudyTab.TODAY -> TodayScreen(
                 viewModel = viewModel,
-                contentPadding = innerPadding
+                contentPadding = innerPadding,
+                onOpenVoca = {
+                    routineSubTab = 1
+                    currentTab = StudyTab.ROUTINE
+                }
             )
             StudyTab.ROUTINE -> MathRoutineScreen(
                 viewModel = viewModel,
-                contentPadding = innerPadding
+                contentPadding = innerPadding,
+                selectedSubTab = routineSubTab,
+                onSelectSubTab = { routineSubTab = it },
+                onShowMessage = { msg ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
             )
             StudyTab.PROGRESS -> ProgressScreen(
                 viewModel = viewModel,

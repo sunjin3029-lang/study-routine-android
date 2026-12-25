@@ -17,12 +17,16 @@ class BootReceiver : BroadcastReceiver() {
             val pattern = state.dailyRecords[today.toString()]?.pattern
                 ?: SchedulePresets.defaultPatternFor(today)
             val pendingHoles = state.blankHoles.count { it.recheckedDateIso == null }
+            val dueVocaDays = com.studyroutine.app.data.VocaReviewEngine
+                .dueDays(state.vocaState.examHistory, today)
+                .map { it.day }
             StudyAlarmScheduler.rescheduleForDate(
                 context = context,
                 date = today,
                 pattern = pattern,
                 settings = state.alarmSettings,
-                pendingHoleCount = pendingHoles
+                pendingHoleCount = pendingHoles,
+                dueVocaDays = dueVocaDays
             )
         }
     }

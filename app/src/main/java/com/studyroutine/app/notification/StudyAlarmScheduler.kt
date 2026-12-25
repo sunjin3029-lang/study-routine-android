@@ -33,13 +33,24 @@ object StudyAlarmScheduler {
     fun getScheduledPreview(
         pattern: DayPattern,
         settings: AlarmSettings,
-        pendingHoleCount: Int = 0
+        pendingHoleCount: Int = 0,
+        dueVocaDays: List<Int> = emptyList()
     ): List<ScheduledAlarmPreview> {
         if (!settings.enabled) return emptyList()
         val list = mutableListOf<ScheduledAlarmPreview>()
         val blocks = SchedulePresets.blocksFor(pattern)
+        val vocaDueSuffix = if (settings.notifyVocaForgettingCurve && dueVocaDays.isNotEmpty()) {
+            " · 망각곡선 복습: ${com.studyroutine.app.data.VocaReviewEngine.formatDaySetLabel(dueVocaDays.toSet(), false)}"
+        } else ""
+        var enrichedVocaOnce = false
 
         blocks.filter { it.kind == BlockKind.STUDY }.forEach { block ->
+            val isEngBlock = block.subject == com.studyroutine.app.data.SubjectTag.ENGLISH ||
+                block.subject == com.studyroutine.app.data.SubjectTag.MIXED_KOR_ENG
+            val suffix = if (isEngBlock && !enrichedVocaOnce && vocaDueSuffix.isNotEmpty()) {
+                enrichedVocaOnce = true
+                vocaDueSuffix
+            } else ""
             if (settings.leadMinutes > 0) {
                 val triggerMin = (block.startMinOfDay - settings.leadMinutes).coerceAtLeast(0)
                 list.add(
@@ -47,7 +58,7 @@ object StudyAlarmScheduler {
                         minOfDay = triggerMin,
                         timeLabel = SchedulePresets.formatMinutesOfDay(triggerMin),
                         title = "[${settings.leadMinutes}분 전] 곧 공부 시작 · ${block.subject.label}",
-                        body = "${block.title} (${SchedulePresets.formatMinutesOfDay(block.startMinOfDay)} 시작)"
+                        body = "${block.title} (${SchedulePresets.formatMinutesOfDay(block.startMinOfDay)} 시작)$suffix"
                     )
                 )
             }
@@ -57,7 +68,7 @@ object StudyAlarmScheduler {
                         minOfDay = block.startMinOfDay,
                         timeLabel = SchedulePresets.formatMinutesOfDay(block.startMinOfDay),
                         title = "[지금 시작] ${block.title}",
-                        body = block.subtitle
+                        body = "${block.subtitle}$suffix"
                     )
                 )
             }
@@ -117,7 +128,8 @@ object StudyAlarmScheduler {
         date: LocalDate,
         pattern: DayPattern,
         settings: AlarmSettings,
-        pendingHoleCount: Int
+        pendingHoleCount: Int,
+        dueVocaDays: List<Int> = emptyList()
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         cancelAll(context, alarmManager)
@@ -126,7 +138,7 @@ object StudyAlarmScheduler {
 
         val now = LocalDateTime.now()
         val zone = ZoneId.systemDefault()
-        val previews = getScheduledPreview(pattern, settings, pendingHoleCount)
+        val previews = getScheduledPreview(pattern, settings, pendingHoleCount, dueVocaDays)
 
         previews.take(MAX_REQUEST_CODES).forEachIndexed { index, preview ->
             val requestCode = BASE_REQUEST_CODE + index

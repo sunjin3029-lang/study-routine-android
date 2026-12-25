@@ -67,16 +67,16 @@ import com.studyroutine.app.ui.theme.StudyPalette
 @Composable
 fun MathRoutineScreen(
     viewModel: StudyViewModel,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    selectedSubTab: Int = 0,
+    onSelectSubTab: (Int) -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val nowEpochMs by viewModel.nowEpochMs.collectAsState()
     val record = viewModel.recordFor(selectedDate, state)
     val routine = record.mathRoutine
-
-    // Segmented tab: 0 = 수학, 1 = 영어 (Step 3 integrates native VocaMaster module here)
-    var selectedSubTab by rememberSaveable { mutableStateOf(0) }
 
     // Unified timers backed by ViewModel.activeTimer (synced with Today tab!)
     val step1Running = viewModel.isTimerRunningForSource(TimerSource.MATH_STEP1_SCAN)
@@ -127,7 +127,7 @@ fun MathRoutineScreen(
                                 .weight(1f)
                                 .heightIn(min = 44.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .clickable { selectedSubTab = idx },
+                                .clickable { onSelectSubTab(idx) },
                             shape = RoundedCornerShape(9.dp),
                             color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
                             shadowElevation = if (active) 1.dp else 0.dp
@@ -153,30 +153,10 @@ fun MathRoutineScreen(
 
         if (selectedSubTab == 1) {
             item {
-                SectionCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.MenuBook,
-                            contentDescription = null,
-                            tint = StudyPalette.MathBlue,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "보카마스터 내부 모듈 통합 예정",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "3단계에서 워드마스터 고등 Basic 1,200단어 · 시험 기록 7건 · 망각곡선 복습 알림이 여기에 네이티브 화면으로 들어옵니다.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                VocaModuleContent(
+                    viewModel = viewModel,
+                    onShowMessage = onShowMessage
+                )
             }
         } else {
             // Compact Summary Strip

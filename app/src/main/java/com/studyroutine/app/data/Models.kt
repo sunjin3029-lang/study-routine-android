@@ -253,7 +253,8 @@ data class AlarmSettings(
     val notifyExactStart: Boolean = true,
     val notify3MinCheck: Boolean = true,
     val notifyReviewDefense: Boolean = true,
-    val notifyBedtime: Boolean = true
+    val notifyBedtime: Boolean = true,
+    val notifyVocaForgettingCurve: Boolean = true
 )
 
 @Serializable
@@ -285,5 +286,6 @@ data class AppState(
     val progressLogs: List<ProgressLogEntry> = emptyList(),
     val alarmSettings: AlarmSettings = AlarmSettings(),
     val activeTimer: ActiveTimerState? = null,
-    val lastBackupAtIso: String? = null
+    val lastBackupAtIso: String? = null,
+    val vocaState: VocaState = VocaState()
 )

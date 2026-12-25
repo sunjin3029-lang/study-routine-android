@@ -346,6 +346,9 @@ fun SettingsScreen(
                     SettingToggleRow("취침 준비 알림", "수면 7시간+ 확보를 위해 취침 10분 전 알림", settings.notifyBedtime) { v ->
                         viewModel.updateAlarmSettings { it.copy(notifyBedtime = v) }
                     }
+                    SettingToggleRow("망각곡선 영단어 복습 알림", "오늘 복습할 DAY가 있으면 영어 공부 알림에 함께 표시", settings.notifyVocaForgettingCurve) { v ->
+                        viewModel.updateAlarmSettings { it.copy(notifyVocaForgettingCurve = v) }
+                    }
                 }
             }
         }
