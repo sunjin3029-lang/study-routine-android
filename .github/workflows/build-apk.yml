@@ -30,17 +30,38 @@ jobs:
       - name: Run unit tests and assemble release APK
         run: ./gradlew testDebugUnitTest assembleRelease
 
-      - name: Rename release APK
-        run: cp app/build/outputs/apk/release/app-release.apk StudyRoutine-release.apk
+      - name: Name release APK
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            cp app/build/outputs/apk/release/app-release.apk "StudyRoutine-${GITHUB_REF_NAME}.apk"
+          else
+            cp app/build/outputs/apk/release/app-release.apk "StudyRoutine-release.apk"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: StudyRoutine-release-apk
-          path: StudyRoutine-release.apk
+          path: StudyRoutine-*.apk
 
-      - name: Attach APK to GitHub Release on tag push
+      - name: Publish GitHub Release with APK on tag push
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: StudyRoutine-release.apk
+          name: "순공8 플래너 ${{ github.ref_name }}"
+          files: "StudyRoutine-${{ github.ref_name }}.apk"
+          body: |
+            ## 순공8 플래너 ${{ github.ref_name }}
+
+            2028 수능 의대 목표 · 상번 일정 연동 순공 8시간 & 시발점 4단계 복습 관리 Android 앱입니다.
+
+            ### 주요 기능
+            - **오늘 타임라인**: 평일 패턴 i/ii, 주말(토·일 택1) 상번 + 순공 블록 통합 표시, 실시간 타이머, 시작 전 3분 백지 구멍 체크
+            - **시발점 수학 4단계 루틴**: 5분 스캔/20분 백지 복습 내장 타이머, 백지 4단 루프, 절대 금지 3원칙, ★ 별표 문제 토요일 누적 복습 큐
+            - **진도 기록 & 통계**: 시발점 대수(~1/15)·3과목(~2/28) 완강률·하루 권장량 계산, 이해도(70% 목표) 기록, 최근 7일 순공 차트, 과목별 비중
+            - **알림·설정**: 상번 패턴 연동 푸시 알림(미리 알림·정각 시작·3분 체크·복습 블록 사수·취침 준비), JSON 백업/복원
+
+            ### 설치 방법
+            1. 아래 **StudyRoutine-${{ github.ref_name }}.apk** 파일을 안드로이드 폰에서 다운로드합니다.
+            2. 다운로드한 APK를 눌러 **출처를 알 수 없는 앱 설치 허용** 후 설치합니다.
+            3. 첫 실행 후 **알림·설정** 탭에서 알림 권한을 허용하고 테스트 알림을 확인하세요.

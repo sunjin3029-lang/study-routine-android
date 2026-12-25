@@ -22,7 +22,8 @@
 
 ## APK 설치 방법
 
-1. 저장소의 **[Releases](../../releases)** 페이지에서 최신 `.apk` 파일(`StudyRoutine-v1.0.0.apk`)을 안드로이드 스마트폰으로 다운로드합니다.
+1. 저장소의 **[Releases](https://github.com/sunjin3029-lang/study-routine-android/releases)** 페이지에서 최신 `.apk` 파일(`StudyRoutine-v1.0.0.apk`)을 다운로드합니다.
+   - 바로 다운로드: [StudyRoutine-v1.0.0.apk (main 브랜치)](https://github.com/sunjin3029-lang/study-routine-android/raw/main/releases/StudyRoutine-v1.0.0.apk)
 2. 다운로드한 APK 파일을 눌러 **출처를 알 수 없는 앱 설치 허용** 후 설치합니다.
 3. 첫 실행 시 알림 권한을 허용하고 **알림·설정** 탭의 **테스트 알림**으로 정상 동작을 확인하세요.
 
