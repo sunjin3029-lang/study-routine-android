@@ -1,0 +1,457 @@
+package com.studyroutine.app.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.studyroutine.app.data.ActiveTimerState
+import com.studyroutine.app.data.AlarmSettings
+import com.studyroutine.app.data.AppState
+import com.studyroutine.app.data.BlankReviewHole
+import com.studyroutine.app.data.BlockKind
+import com.studyroutine.app.data.BlockProgress
+import com.studyroutine.app.data.CourseProgress
+import com.studyroutine.app.data.DailyRecord
+import com.studyroutine.app.data.DayPattern
+import com.studyroutine.app.data.MathRoutineState
+import com.studyroutine.app.data.ProgressLogEntry
+import com.studyroutine.app.data.ScheduleBlock
+import com.studyroutine.app.data.SchedulePresets
+import com.studyroutine.app.data.StarredItem
+import com.studyroutine.app.data.StudyRepository
+import com.studyroutine.app.data.SubjectTag
+import com.studyroutine.app.notification.StudyAlarmScheduler
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+class StudyViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = StudyRepository(application)
+
+    private val _state = MutableStateFlow(repository.load())
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private val _selectedDate = MutableStateFlow(LocalDate.now())
+    val selectedDate: StateFlow<LocalDate> = _selectedDate.asStateFlow()
+
+    private val _nowTime = MutableStateFlow(LocalTime.now())
+    val nowTime: StateFlow<LocalTime> = _nowTime.asStateFlow()
+
+    private val _nowEpochMs = MutableStateFlow(System.currentTimeMillis())
+    val nowEpochMs: StateFlow<Long> = _nowEpochMs.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            while (true) {
+                _nowTime.value = LocalTime.now()
+                _nowEpochMs.value = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+        rescheduleTodayAlarms(_state.value)
+    }
+
+    fun selectDate(date: LocalDate) {
+        _selectedDate.value = date
+    }
+
+    fun moveDateBy(days: Long) {
+        _selectedDate.value = _selectedDate.value.plusDays(days)
+    }
+
+    fun recordFor(date: LocalDate, current: AppState = _state.value): DailyRecord {
+        val key = date.toString()
+        return current.dailyRecords[key] ?: DailyRecord(
+            dateIso = key,
+            pattern = SchedulePresets.defaultPatternFor(date)
+        )
+    }
+
+    private fun updateState(transform: (AppState) -> AppState) {
+        val next = transform(_state.value)
+        _state.value = next
+        repository.save(next)
+    }
+
+    private fun updateDailyRecord(date: LocalDate, transform: (DailyRecord) -> DailyRecord) {
+        val key = date.toString()
+        updateState { current ->
+            val existing = recordFor(date, current)
+            val updated = transform(existing)
+            current.copy(dailyRecords = current.dailyRecords + (key to updated))
+        }
+    }
+
+    fun selectPattern(date: LocalDate, pattern: DayPattern) {
+        updateDailyRecord(date) { it.copy(pattern = pattern) }
+        if (date == LocalDate.now()) {
+            rescheduleTodayAlarms(_state.value)
+        }
+    }
+
+    fun toggleBlockCompleted(date: LocalDate, block: ScheduleBlock) {
+        // Stop timer first if this block is currently running
+        val active = _state.value.activeTimer
+        if (active != null && active.dateIso == date.toString() && active.blockId == block.id) {
+            stopActiveTimer()
+        }
+        updateDailyRecord(date) { record ->
+            val existing = record.blockProgress[block.id] ?: BlockProgress()
+            val willComplete = !existing.completed
+            val plannedSec = block.durationMinutes * 60L
+            val nextSec = when {
+                willComplete && existing.actualSeconds == 0L -> plannedSec
+                !willComplete && existing.actualSeconds == plannedSec -> 0L
+                else -> existing.actualSeconds
+            }
+            val updated = existing.copy(completed = willComplete, actualSeconds = nextSec)
+            record.copy(blockProgress = record.blockProgress + (block.id to updated))
+        }
+    }
+
+    fun startOrStopBlockTimer(date: LocalDate, blockId: String) {
+        val dateIso = date.toString()
+        val currentActive = _state.value.activeTimer
+        if (currentActive != null && currentActive.dateIso == dateIso && currentActive.blockId == blockId) {
+            stopActiveTimer()
+            return
+        }
+        // Flush previous timer if running
+        if (currentActive != null) {
+            stopActiveTimer()
+        }
+        val existingSec = recordFor(date).blockProgress[blockId]?.actualSeconds ?: 0L
+        val now = System.currentTimeMillis()
+        _nowEpochMs.value = now
+        updateState {
+            it.copy(
+                activeTimer = ActiveTimerState(
+                    dateIso = dateIso,
+                    blockId = blockId,
+                    startedAtEpochMs = now,
+                    accumulatedBeforeStartSec = existingSec
+                )
+            )
+        }
+    }
+
+    fun stopActiveTimer() {
+        val active = _state.value.activeTimer ?: return
+        val elapsedSec = ((System.currentTimeMillis() - active.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+        val totalSec = active.accumulatedBeforeStartSec + elapsedSec
+        updateState { current ->
+            val record = current.dailyRecords[active.dateIso] ?: DailyRecord(
+                dateIso = active.dateIso,
+                pattern = SchedulePresets.defaultPatternFor(LocalDate.parse(active.dateIso))
+            )
+            val prev = record.blockProgress[active.blockId] ?: BlockProgress()
+            val updatedProgress = prev.copy(actualSeconds = totalSec)
+            val updatedRecord = record.copy(blockProgress = record.blockProgress + (active.blockId to updatedProgress))
+            current.copy(
+                dailyRecords = current.dailyRecords + (active.dateIso to updatedRecord),
+                activeTimer = null
+            )
+        }
+    }
+
+    fun currentElapsedSecondsFor(dateIso: String, blockId: String, nowMs: Long): Long? {
+        val active = _state.value.activeTimer ?: return null
+        if (active.dateIso != dateIso || active.blockId != blockId) return null
+        return active.accumulatedBeforeStartSec + ((nowMs - active.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+    }
+
+    fun activeBlockTitle(): String {
+        val active = _state.value.activeTimer ?: return ""
+        val record = _state.value.dailyRecords[active.dateIso]
+        val pattern = record?.pattern ?: runCatching {
+            SchedulePresets.defaultPatternFor(LocalDate.parse(active.dateIso))
+        }.getOrDefault(DayPattern.WEEKDAY_1)
+        val block = SchedulePresets.blocksFor(pattern).firstOrNull { it.id == active.blockId }
+        return block?.title ?: "공부 타이머 진행 중"
+    }
+
+    fun adjustBlockMinutes(date: LocalDate, blockId: String, deltaMinutes: Int) {
+        updateDailyRecord(date) { record ->
+            val prev = record.blockProgress[blockId] ?: BlockProgress()
+            val nextSec = (prev.actualSeconds + deltaMinutes * 60L).coerceAtLeast(0L)
+            record.copy(blockProgress = record.blockProgress + (blockId to prev.copy(actualSeconds = nextSec)))
+        }
+    }
+
+    fun updateBlockDetail(date: LocalDate, blockId: String, minutes: Int, memo: String, completed: Boolean) {
+        updateDailyRecord(date) { record ->
+            val nextSec = (minutes.coerceAtLeast(0) * 60L)
+            val updated = BlockProgress(completed = completed, actualSeconds = nextSec, memo = memo.trim())
+            record.copy(blockProgress = record.blockProgress + (blockId to updated))
+        }
+    }
+
+    fun totalStudySeconds(date: LocalDate, nowMs: Long = _nowEpochMs.value): Long {
+        val current = _state.value
+        val record = recordFor(date, current)
+        val dateIso = date.toString()
+        val blocks = SchedulePresets.blocksFor(record.pattern).filter { it.kind == BlockKind.STUDY }
+        var total = 0L
+        for (block in blocks) {
+            val running = current.activeTimer?.takeIf { it.dateIso == dateIso && it.blockId == block.id }
+            total += if (running != null) {
+                running.accumulatedBeforeStartSec + ((nowMs - running.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+            } else {
+                record.blockProgress[block.id]?.actualSeconds ?: 0L
+            }
+        }
+        return total
+    }
+
+    fun studySecondsBySubject(date: LocalDate, nowMs: Long = _nowEpochMs.value): Map<SubjectTag, Long> {
+        val current = _state.value
+        val record = recordFor(date, current)
+        val dateIso = date.toString()
+        val blocks = SchedulePresets.blocksFor(record.pattern).filter { it.kind == BlockKind.STUDY }
+        val result = mutableMapOf<SubjectTag, Long>()
+        for (block in blocks) {
+            val running = current.activeTimer?.takeIf { it.dateIso == dateIso && it.blockId == block.id }
+            val sec = if (running != null) {
+                running.accumulatedBeforeStartSec + ((nowMs - running.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+            } else {
+                record.blockProgress[block.id]?.actualSeconds ?: 0L
+            }
+            if (block.subject == SubjectTag.MIXED_KOR_ENG) {
+                val korSec = (sec * 0.6).toLong()
+                val engSec = sec - korSec
+                result[SubjectTag.KOREAN] = (result[SubjectTag.KOREAN] ?: 0L) + korSec
+                result[SubjectTag.ENGLISH] = (result[SubjectTag.ENGLISH] ?: 0L) + engSec
+            } else {
+                result[block.subject] = (result[block.subject] ?: 0L) + sec
+            }
+        }
+        return result
+    }
+
+    fun toggleMorning3MinCheck(date: LocalDate) {
+        updateDailyRecord(date) { it.copy(morning3MinChecked = !it.morning3MinChecked) }
+    }
+
+    fun addBlankHole(topic: String, detail: String) {
+        if (topic.isBlank()) return
+        val newHole = BlankReviewHole(
+            createdDateIso = _selectedDate.value.toString(),
+            topic = topic.trim(),
+            detail = detail.trim()
+        )
+        updateState { it.copy(blankHoles = listOf(newHole) + it.blankHoles) }
+        rescheduleTodayAlarms(_state.value)
+    }
+
+    fun toggleHoleRechecked(holeId: String) {
+        val todayIso = LocalDate.now().toString()
+        updateState { current ->
+            val updated = current.blankHoles.map { hole ->
+                if (hole.id == holeId) {
+                    hole.copy(recheckedDateIso = if (hole.recheckedDateIso == null) todayIso else null)
+                } else hole
+            }
+            current.copy(blankHoles = updated)
+        }
+        rescheduleTodayAlarms(_state.value)
+    }
+
+    fun deleteBlankHole(holeId: String) {
+        updateState { it.copy(blankHoles = it.blankHoles.filterNot { h -> h.id == holeId }) }
+        rescheduleTodayAlarms(_state.value)
+    }
+
+    fun updateMathRoutine(date: LocalDate, transform: (MathRoutineState) -> MathRoutineState) {
+        updateDailyRecord(date) { it.copy(mathRoutine = transform(it.mathRoutine)) }
+    }
+
+    fun addStarredItem(courseName: String, category: String, reference: String, note: String) {
+        if (reference.isBlank()) return
+        val item = StarredItem(
+            createdDateIso = _selectedDate.value.toString(),
+            courseName = courseName.trim().ifEmpty { "시발점" },
+            category = category.trim().ifEmpty { "STEP UP" },
+            reference = reference.trim(),
+            note = note.trim()
+        )
+        updateState { it.copy(starredItems = listOf(item) + it.starredItems) }
+    }
+
+    fun incrementStarredReview(id: String) {
+        updateState { current ->
+            current.copy(
+                starredItems = current.starredItems.map { item ->
+                    if (item.id == id) item.copy(reviewCount = item.reviewCount + 1) else item
+                }
+            )
+        }
+    }
+
+    fun toggleStarredMastered(id: String) {
+        updateState { current ->
+            current.copy(
+                starredItems = current.starredItems.map { item ->
+                    if (item.id == id) item.copy(mastered = !item.mastered) else item
+                }
+            )
+        }
+    }
+
+    fun deleteStarredItem(id: String) {
+        updateState { it.copy(starredItems = it.starredItems.filterNot { s -> s.id == id }) }
+    }
+
+    fun quickIncrementCourse(courseId: String, delta: Int = 1) {
+        val target = _state.value.courses.firstOrNull { it.id == courseId } ?: return
+        val nextCompleted = (target.completedUnits + delta).coerceIn(0, target.totalUnits)
+        val actualDelta = nextCompleted - target.completedUnits
+        if (actualDelta == 0) return
+        logCourseProgress(
+            courseId = courseId,
+            deltaUnits = actualDelta,
+            rangeText = "${nextCompleted}${target.unitLabel} 완료",
+            understandingPct = 70,
+            memo = "빠른 체크"
+        )
+    }
+
+    fun logCourseProgress(
+        courseId: String,
+        deltaUnits: Int,
+        rangeText: String,
+        understandingPct: Int,
+        memo: String
+    ) {
+        updateState { current ->
+            val target = current.courses.firstOrNull { it.id == courseId } ?: return@updateState current
+            val nextCompleted = (target.completedUnits + deltaUnits).coerceIn(0, target.totalUnits)
+            val updatedCourses = current.courses.map {
+                if (it.id == courseId) it.copy(completedUnits = nextCompleted) else it
+            }
+            val entry = ProgressLogEntry(
+                dateIso = _selectedDate.value.toString(),
+                courseId = courseId,
+                courseTitle = target.title,
+                deltaUnits = deltaUnits,
+                rangeText = rangeText.trim().ifEmpty { "${nextCompleted}${target.unitLabel}" },
+                understandingPct = understandingPct.coerceIn(0, 100),
+                memo = memo.trim()
+            )
+            current.copy(
+                courses = updatedCourses,
+                progressLogs = listOf(entry) + current.progressLogs
+            )
+        }
+    }
+
+    fun saveCourse(
+        existingId: String?,
+        title: String,
+        subject: SubjectTag,
+        unitLabel: String,
+        completedUnits: Int,
+        totalUnits: Int,
+        targetDateIso: String,
+        note: String
+    ) {
+        if (title.isBlank()) return
+        val safeTotal = totalUnits.coerceAtLeast(1)
+        val safeCompleted = completedUnits.coerceIn(0, safeTotal)
+        updateState { current ->
+            if (existingId == null) {
+                val newCourse = CourseProgress(
+                    id = UUID.randomUUID().toString(),
+                    title = title.trim(),
+                    subject = subject,
+                    unitLabel = unitLabel.trim().ifEmpty { "강" },
+                    completedUnits = safeCompleted,
+                    totalUnits = safeTotal,
+                    targetDateIso = targetDateIso.trim().ifEmpty { "2027-02-28" },
+                    note = note.trim()
+                )
+                current.copy(courses = current.courses + newCourse)
+            } else {
+                current.copy(
+                    courses = current.courses.map { c ->
+                        if (c.id == existingId) c.copy(
+                            title = title.trim(),
+                            subject = subject,
+                            unitLabel = unitLabel.trim().ifEmpty { "강" },
+                            completedUnits = safeCompleted,
+                            totalUnits = safeTotal,
+                            targetDateIso = targetDateIso.trim().ifEmpty { "2027-02-28" },
+                            note = note.trim()
+                        ) else c
+                    }
+                )
+            }
+        }
+    }
+
+    fun deleteCourse(id: String) {
+        updateState { current ->
+            current.copy(courses = current.courses.filterNot { it.id == id })
+        }
+    }
+
+    fun updateAlarmSettings(transform: (AlarmSettings) -> AlarmSettings) {
+        updateState { it.copy(alarmSettings = transform(it.alarmSettings)) }
+        rescheduleTodayAlarms(_state.value)
+    }
+
+    fun rescheduleTodayAlarms(currentState: AppState = _state.value) {
+        val today = LocalDate.now()
+        val pattern = currentState.dailyRecords[today.toString()]?.pattern
+            ?: SchedulePresets.defaultPatternFor(today)
+        val pendingHoles = currentState.blankHoles.count { it.recheckedDateIso == null }
+        StudyAlarmScheduler.rescheduleForDate(
+            context = getApplication(),
+            date = today,
+            pattern = pattern,
+            settings = currentState.alarmSettings,
+            pendingHoleCount = pendingHoles
+        )
+    }
+
+    fun exportBackupJson(): String = StudyRepository.exportJson(_state.value)
+
+    fun importBackupJson(raw: String): Result<Unit> {
+        return StudyRepository.importJson(raw).map { imported ->
+            _state.value = imported
+            repository.save(imported)
+            rescheduleTodayAlarms(imported)
+        }
+    }
+
+    fun streakDays(endingAt: LocalDate = LocalDate.now()): Int {
+        var count = 0
+        var cursor = endingAt
+        while (count < 365) {
+            val rec = recordFor(cursor)
+            val studySec = totalStudySeconds(cursor)
+            val targetSec = rec.pattern.studyTargetMin * 60L
+            if (studySec >= targetSec && targetSec > 0L) {
+                count++
+                cursor = cursor.minusDays(1)
+            } else if (cursor == endingAt) {
+                // Today might still be in progress; check yesterday
+                cursor = cursor.minusDays(1)
+                val yRec = recordFor(cursor)
+                val ySec = totalStudySeconds(cursor)
+                if (ySec >= yRec.pattern.studyTargetMin * 60L) {
+                    continue
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        return count
+    }
+}
