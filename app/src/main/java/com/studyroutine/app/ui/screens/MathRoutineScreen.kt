@@ -1,5 +1,6 @@
 package com.studyroutine.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,8 +22,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -40,12 +44,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,13 +57,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import com.studyroutine.app.data.SchedulePresets
 import com.studyroutine.app.data.StarredItem
+import com.studyroutine.app.data.TimerSource
 import com.studyroutine.app.ui.StudyViewModel
 import com.studyroutine.app.ui.components.PillBadge
 import com.studyroutine.app.ui.components.SectionCard
 import com.studyroutine.app.ui.theme.StudyPalette
-import kotlinx.coroutines.delay
 
 @Composable
 fun MathRoutineScreen(
@@ -69,34 +71,28 @@ fun MathRoutineScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
+    val nowEpochMs by viewModel.nowEpochMs.collectAsState()
     val record = viewModel.recordFor(selectedDate, state)
     val routine = record.mathRoutine
 
-    // Local countdown timers for STEP 1 (5m) and STEP 3 (20m)
-    var step1Remaining by remember { mutableIntStateOf(5 * 60) }
-    var step1Running by remember { mutableStateOf(false) }
-    var step3Remaining by remember { mutableIntStateOf(20 * 60) }
-    var step3Running by remember { mutableStateOf(false) }
+    // Segmented tab: 0 = 수학, 1 = 영어 (Step 3 integrates native VocaMaster module here)
+    var selectedSubTab by rememberSaveable { mutableStateOf(0) }
 
-    LaunchedEffect(step1Running) {
-        while (step1Running && step1Remaining > 0) {
-            delay(1000L)
-            step1Remaining -= 1
-            if (step1Remaining == 0) step1Running = false
-        }
-    }
-
-    LaunchedEffect(step3Running) {
-        while (step3Running && step3Remaining > 0) {
-            delay(1000L)
-            step3Remaining -= 1
-            if (step3Remaining == 0) step3Running = false
-        }
-    }
+    // Unified timers backed by ViewModel.activeTimer (synced with Today tab!)
+    val step1Running = viewModel.isTimerRunningForSource(TimerSource.MATH_STEP1_SCAN)
+    val step1Remaining = viewModel.remainingCountdownSecondsFor(TimerSource.MATH_STEP1_SCAN, 5 * 60L, nowEpochMs)
+    val step3Running = viewModel.isTimerRunningForSource(TimerSource.MATH_STEP3_BLANK)
+    val step3Remaining = viewModel.remainingCountdownSecondsFor(TimerSource.MATH_STEP3_BLANK, 20 * 60L, nowEpochMs)
 
     var showHoleDialog by remember { mutableStateOf(false) }
     var showStarredDialog by remember { mutableStateOf(false) }
     var showMasteredOnly by remember { mutableStateOf(false) }
+
+    var step1Expanded by remember { mutableStateOf(false) }
+    var step2Expanded by remember { mutableStateOf(false) }
+    var step3Expanded by remember { mutableStateOf(false) }
+    var step4Expanded by remember { mutableStateOf(false) }
+    var rulesExpanded by remember { mutableStateOf(false) }
 
     val filteredStarred = state.starredItems.filter { it.mastered == showMasteredOnly }
 
@@ -105,319 +101,340 @@ fun MathRoutineScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "수학 기초 완성기 실행 가이드",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = StudyPalette.MathBlue
-                )
-                Text(
-                    text = "시발점 수학 5시간 루틴",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-        }
-
-        // Top Reminder Banner
-        item {
+            Text(
+                text = "학습 루틴",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            // [수학 | 영어] Segmented Control
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = StudyPalette.Navy
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PillBadge("인강 3h (2~3강)", Color(0xFF1E3A8A), Color(0xFFDBEAFE))
-                        PillBadge("복습 2h (백지·재풀이)", Color(0xFF4C1D95), Color(0xFFEDE9FE))
-                        PillBadge("70% 이해·완주", Color(0xFF14532D), Color(0xFFBBF7D0))
+                Row(modifier = Modifier.padding(4.dp)) {
+                    listOf("수학 (시발점)", "영어 (보카마스터)").forEachIndexed { idx, label ->
+                        val active = selectedSubTab == idx
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable { selectedSubTab = idx },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (active) 1.dp else 0.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) StudyPalette.MathBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "인강(3시간)은 재료 넣기, 백지·재풀이(2시간)가 실력 만들기 — 복습 블록을 절대 빼먹지 말 것",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "오늘 완료 단계: ${routine.completedStepsCount()} / 4단계 · 금지 원칙 준수: ${routine.rulesCheckedCount()} / 3개",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF93C5FD)
-                    )
                 }
             }
         }
 
-        // STEP 1 Card
-        item {
-            SectionCard(borderColor = StudyPalette.RestSlate.copy(alpha = 0.35f)) {
-                StepHeaderRow(
+        if (selectedSubTab == 1) {
+            item {
+                SectionCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.MenuBook,
+                            contentDescription = null,
+                            tint = StudyPalette.MathBlue,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "보카마스터 내부 모듈 통합 예정",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "3단계에서 워드마스터 고등 Basic 1,200단어 · 시험 기록 7건 · 망각곡선 복습 알림이 여기에 네이티브 화면으로 들어옵니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Compact Summary Strip
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = StudyPalette.Navy
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "오늘 수학 루틴 ${routine.completedStepsCount()}/4 완료",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "인강 3h(재료) + 복습 2h(실력) · 금지 원칙 ${routine.rulesCheckedCount()}/3",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF94A3B8)
+                            )
+                        }
+                        PillBadge("오늘 연동됨", Color(0xFF1E3A8A), Color(0xFFDBEAFE))
+                    }
+                }
+            }
+
+            // STEP 1 (Collapsible, unified 5m countdown)
+            item {
+                CompactStepCard(
                     stepBadge = "STEP 1 · 5분",
-                    badgeColor = StudyPalette.RestSlate,
-                    title = "목차 · [예] / [예제] 5분 스캔",
-                    remainingSec = step1Remaining,
-                    isRunning = step1Running,
-                    onToggleTimer = {
-                        if (step1Remaining == 0) step1Remaining = 5 * 60
-                        step1Running = !step1Running
-                    },
-                    onResetTimer = {
-                        step1Running = false
-                        step1Remaining = 5 * 60
-                    }
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                RoutineCheckItem(
+                    title = "목차 · [예]/[예제] 스캔",
                     checked = routine.step1Scan,
-                    text = "오늘 들을 Theme 제목과 예제를 훑어 \"뭘 배우는지\" 지도 그리기",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step1Scan = !it.step1Scan) } }
-                )
-                RoutineCheckItem(
-                    checked = routine.step1KnownFirst,
-                    text = "이미 아는 파트(기본 지수 연산 등)는 문제 먼저 풀고 막히는 것만 수강",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step1KnownFirst = !it.step1KnownFirst) } }
-                )
-            }
-        }
-
-        // STEP 2 Card
-        item {
-            SectionCard(borderColor = StudyPalette.MathBlue.copy(alpha = 0.35f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillBadge("STEP 2 · 3시간", StudyPalette.MathBlue, Color.White)
-                    Text("개념 + 행동 강령 위주로 인강 수강", style = MaterialTheme.typography.titleMedium)
+                    onToggleMain = { viewModel.updateMathRoutine(selectedDate) { it.copy(step1Scan = !it.step1Scan) } },
+                    expanded = step1Expanded,
+                    onToggleExpand = { step1Expanded = !step1Expanded },
+                    timerLabel = "%02d:%02d".format(step1Remaining / 60, step1Remaining % 60),
+                    timerRunning = step1Running,
+                    onToggleTimer = { viewModel.startOrStopMathStepTimer(selectedDate, TimerSource.MATH_STEP1_SCAN, 5 * 60L) }
+                ) {
+                    RoutineCheckItem(
+                        checked = routine.step1KnownFirst,
+                        text = "이미 아는 파트는 문제 먼저 풀고 막히는 것만 수강",
+                        onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step1KnownFirst = !it.step1KnownFirst) } }
+                    )
+                    Text(
+                        text = "오늘 들을 Theme 제목과 예제를 훑어 '뭘 배우는지' 지도 그리기 (타이머 실행 시 오늘 탭 수학 인강 시간에 자동 합산)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                RoutineCheckItem(
+            }
+
+            // STEP 2 (Collapsible)
+            item {
+                CompactStepCard(
+                    stepBadge = "STEP 2 · 3시간",
+                    title = "개념 + 행동 강령 위주 인강",
                     checked = routine.step2Lecture,
-                    text = "판서 전부 베끼기 금지 → \"이 조건을 보고 왜 이 식/그래프를 썼는지\" 메모",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step2Lecture = !it.step2Lecture) } }
-                )
-                RoutineCheckItem(
-                    checked = routine.step2MaxTwoReplays,
-                    text = "이해 안 되는 구간은 최대 2번만 돌려보고, 그래도 막히면 ★ 표시 후 통과",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step2MaxTwoReplays = !it.step2MaxTwoReplays) } }
-                )
+                    onToggleMain = { viewModel.updateMathRoutine(selectedDate) { it.copy(step2Lecture = !it.step2Lecture) } },
+                    expanded = step2Expanded,
+                    onToggleExpand = { step2Expanded = !step2Expanded }
+                ) {
+                    RoutineCheckItem(
+                        checked = routine.step2MaxTwoReplays,
+                        text = "이해 안 되는 구간은 최대 2번만 돌려보고 ★ 표시 후 통과",
+                        onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step2MaxTwoReplays = !it.step2MaxTwoReplays) } }
+                    )
+                    Text(
+                        text = "판서 전부 베끼기 금지 → '이 조건을 보고 왜 이 식/그래프를 썼는지' 메모",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-        }
 
-        // STEP 3 Card
-        item {
-            SectionCard(borderColor = StudyPalette.MixedViolet.copy(alpha = 0.4f)) {
-                StepHeaderRow(
+            // STEP 3 (Collapsible, unified 20m countdown)
+            item {
+                val step3Done = routine.step3Loop1Write && routine.step3Loop2Check && routine.step3Loop3Rewrite && routine.step3Loop4MarkForTomorrow
+                CompactStepCard(
                     stepBadge = "STEP 3 · 20분",
-                    badgeColor = StudyPalette.MixedViolet,
                     title = "책 덮고 백지 복습 4단 루프",
-                    remainingSec = step3Remaining,
-                    isRunning = step3Running,
-                    onToggleTimer = {
-                        if (step3Remaining == 0) step3Remaining = 20 * 60
-                        step3Running = !step3Running
+                    checked = step3Done,
+                    onToggleMain = {
+                        val target = !step3Done
+                        viewModel.updateMathRoutine(selectedDate) {
+                            it.copy(
+                                step3Loop1Write = target,
+                                step3Loop2Check = target,
+                                step3Loop3Rewrite = target,
+                                step3Loop4MarkForTomorrow = target
+                            )
+                        }
                     },
-                    onResetTimer = {
-                        step3Running = false
-                        step3Remaining = 20 * 60
+                    expanded = step3Expanded,
+                    onToggleExpand = { step3Expanded = !step3Expanded },
+                    timerLabel = "%02d:%02d".format(step3Remaining / 60, step3Remaining % 60),
+                    timerRunning = step3Running,
+                    onToggleTimer = { viewModel.startOrStopMathStepTimer(selectedDate, TimerSource.MATH_STEP3_BLANK, 20 * 60L) }
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LoopToggleChip("① 백지쓰기", routine.step3Loop1Write, { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop1Write = !it.step3Loop1Write) } }, Modifier.weight(1f))
+                        LoopToggleChip("② 막힘확인", routine.step3Loop2Check, { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop2Check = !it.step3Loop2Check) } }, Modifier.weight(1f))
                     }
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "공식·정의·그래프 성질과 조건/이유(예: 밑 조건, 치환 범위)까지 백지에 쓰기",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LoopToggleChip(
-                        label = "① 백지쓰기",
-                        checked = routine.step3Loop1Write,
-                        onClick = { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop1Write = !it.step3Loop1Write) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                    LoopToggleChip(
-                        label = "② 막힘확인",
-                        checked = routine.step3Loop2Check,
-                        onClick = { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop2Check = !it.step3Loop2Check) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LoopToggleChip(
-                        label = "③ 재작성",
-                        checked = routine.step3Loop3Rewrite,
-                        onClick = { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop3Rewrite = !it.step3Loop3Rewrite) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                    LoopToggleChip(
-                        label = "④ 내일체크",
-                        checked = routine.step3Loop4MarkForTomorrow,
-                        onClick = { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop4MarkForTomorrow = !it.step3Loop4MarkForTomorrow) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showHoleDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("백지 구멍 기록하기 (내일 3분 체크로 자동 연결)")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LoopToggleChip("③ 재작성", routine.step3Loop3Rewrite, { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop3Rewrite = !it.step3Loop3Rewrite) } }, Modifier.weight(1f))
+                        LoopToggleChip("④ 내일체크", routine.step3Loop4MarkForTomorrow, { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop4MarkForTomorrow = !it.step3Loop4MarkForTomorrow) } }, Modifier.weight(1f))
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { showHoleDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("백지 구멍 기록하기", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
                 }
             }
-        }
 
-        // STEP 4 Card
-        item {
-            SectionCard(borderColor = StudyPalette.EnglishTeal.copy(alpha = 0.4f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillBadge("STEP 4 · 1시간 40분", StudyPalette.EnglishTeal, Color.White)
-                    Text("[예] · [예제] 해설 가리고 자력 재풀이", style = MaterialTheme.typography.titleMedium)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                RoutineCheckItem(
+            // STEP 4 (Collapsible)
+            item {
+                CompactStepCard(
+                    stepBadge = "STEP 4 · 1시간 40분",
+                    title = "해설 가리고 자력 재풀이",
                     checked = routine.step4SolveAlone,
-                    text = "인강에서 들은 문제를 처음부터 끝까지 내 손으로 다시 풀어 답 내기",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step4SolveAlone = !it.step4SolveAlone) } }
-                )
-                RoutineCheckItem(
-                    checked = routine.step4HintLimit,
-                    text = "5~10분 고민 후 안 풀리면 첫 줄 힌트만 확인 / STEP UP 막히면 ★ 주말 보류",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step4HintLimit = !it.step4HintLimit) } }
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = { showStarredDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudyPalette.EnglishTeal),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    onToggleMain = { viewModel.updateMathRoutine(selectedDate) { it.copy(step4SolveAlone = !it.step4SolveAlone) } },
+                    expanded = step4Expanded,
+                    onToggleExpand = { step4Expanded = !step4Expanded }
                 ) {
-                    Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("★ 막힌 문제 · STEP UP 별표 큐에 추가")
+                    RoutineCheckItem(
+                        checked = routine.step4HintLimit,
+                        text = "5~10분 고민 후 안 풀리면 첫 줄 힌트만 확인 / STEP UP은 ★ 주말 보류",
+                        onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(step4HintLimit = !it.step4HintLimit) } }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = { showStarredDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = StudyPalette.MathBlue),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("★ 별표 문제 큐에 추가", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
                 }
             }
-        }
 
-        // 3 Forbidden Rules Card
-        item {
-            SectionCard(
-                containerColor = StudyPalette.DangerRedBg,
-                borderColor = StudyPalette.DangerRed.copy(alpha = 0.35f)
-            ) {
+            // Forbidden 3 Rules Accordion (Collapsed by default)
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { rulesExpanded = !rulesExpanded }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Block, contentDescription = null, tint = StudyPalette.DangerRed, modifier = Modifier.size(18.dp))
+                                Text("절대 금지 3원칙", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                                Text("${routine.rulesCheckedCount()}/3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(
+                                imageVector = if (rulesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (rulesExpanded) "접기" else "펼치기",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AnimatedVisibility(visible = rulesExpanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                RuleCheckRow(routine.rule1NoEyeOnly, "1. 눈으로만 복습 금지", "손으로 식을 써서 답이 나와야 끝입니다.") {
+                                    viewModel.updateMathRoutine(selectedDate) { it.copy(rule1NoEyeOnly = !it.rule1NoEyeOnly) }
+                                }
+                                RuleCheckRow(routine.rule2No30MinStuck, "2. 한 문제 30분 끌기 금지", "5~10분 막히면 놓친 조건만 보고 통과하세요.") {
+                                    viewModel.updateMathRoutine(selectedDate) { it.copy(rule2No30MinStuck = !it.rule2No30MinStuck) }
+                                }
+                                RuleCheckRow(routine.rule3NoPerfectionism, "3. 100% 완벽주의 금지", "70% 이해도로 2월 말까지 끝까지 완주하세요.") {
+                                    viewModel.updateMathRoutine(selectedDate) { it.copy(rule3NoPerfectionism = !it.rule3NoPerfectionism) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Starred Queue Section
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.Block,
-                            contentDescription = null,
-                            tint = StudyPalette.DangerRed,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Text("★ 별표 문제 큐", style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { showStarredDialog = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = "별표 추가", tint = StudyPalette.MathBlue)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showMasteredOnly,
+                        onClick = { showMasteredOnly = false },
+                        label = { Text("미해결 (${state.starredItems.count { !it.mastered }})") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                    FilterChip(
+                        selected = showMasteredOnly,
+                        onClick = { showMasteredOnly = true },
+                        label = { Text("완료 (${state.starredItems.count { it.mastered }})") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                }
+            }
+
+            if (filteredStarred.isEmpty()) {
+                item {
+                    SectionCard {
                         Text(
-                            text = "절대 금지 3원칙 (오늘 지켰나요?)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = StudyPalette.DangerRed
+                            text = if (showMasteredOnly) "마스터 완료한 별표 문제가 없습니다." else "미해결 별표 문제가 없습니다. 막힌 문제는 바로 담아두세요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    PillBadge("함정 차단", StudyPalette.DangerRed, Color.White)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                RuleCheckRow(
-                    checked = routine.rule1NoEyeOnly,
-                    title = "1. 눈으로만 복습 금지",
-                    desc = "해설 보고 \"아, 맞네\" 하면 다음 날 100% 못 풉니다. 손으로 식을 써서 답이 나와야 끝입니다.",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(rule1NoEyeOnly = !it.rule1NoEyeOnly) } }
-                )
-                RuleCheckRow(
-                    checked = routine.rule2No30MinStuck,
-                    title = "2. 한 문제 30분 끌기 금지",
-                    desc = "지금은 도구 입기가 우선. 5~10분 막히면 해설에서 놓친 조건만 보고 빠르게 넘어가세요.",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(rule2No30MinStuck = !it.rule2No30MinStuck) } }
-                )
-                RuleCheckRow(
-                    checked = routine.rule3NoPerfectionism,
-                    title = "3. 100% 완벽주의 금지",
-                    desc = "앞단원만 반복하다 지치지 말고 70% 이해도로 2월 말까지 끝까지 완주하는 게 승리입니다.",
-                    onToggle = { viewModel.updateMathRoutine(selectedDate) { it.copy(rule3NoPerfectionism = !it.rule3NoPerfectionism) } }
-                )
-            }
-        }
-
-        // Starred Queue Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "★ 별표 문제 · 토요일 누적 복습 큐",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "평일에 막힌 개념·예제·STEP UP만 모아 토요일에 자력 재풀이",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                items(filteredStarred, key = { it.id }) { item ->
+                    StarredItemCard(
+                        item = item,
+                        onIncrementReview = { viewModel.incrementStarredReview(item.id) },
+                        onToggleMastered = { viewModel.toggleStarredMastered(item.id) },
+                        onDelete = { viewModel.deleteStarredItem(item.id) }
                     )
                 }
-                IconButton(onClick = { showStarredDialog = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "별표 추가", tint = StudyPalette.MathBlue)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !showMasteredOnly,
-                    onClick = { showMasteredOnly = false },
-                    label = { Text("미해결 (${state.starredItems.count { !it.mastered }})") }
-                )
-                FilterChip(
-                    selected = showMasteredOnly,
-                    onClick = { showMasteredOnly = true },
-                    label = { Text("완료 (${state.starredItems.count { it.mastered }})") }
-                )
-            }
-        }
-
-        if (filteredStarred.isEmpty()) {
-            item {
-                SectionCard {
-                    Text(
-                        text = if (showMasteredOnly) "아직 마스터 완료한 별표 문제가 없습니다." else "미해결 별표 문제가 없습니다. STEP UP 등에서 막히면 바로 담아두세요!",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            items(filteredStarred, key = { it.id }) { item ->
-                StarredItemCard(
-                    item = item,
-                    onIncrementReview = { viewModel.incrementStarredReview(item.id) },
-                    onToggleMastered = { viewModel.toggleStarredMastered(item.id) },
-                    onDelete = { viewModel.deleteStarredItem(item.id) }
-                )
             }
         }
     }
@@ -430,31 +447,14 @@ fun MathRoutineScreen(
             title = { Text("백지 복습 구멍 기록") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = topic,
-                        onValueChange = { topic = it },
-                        label = { Text("구멍 난 개념/성질") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = detail,
-                        onValueChange = { detail = it },
-                        label = { Text("조건/이유 메모") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = topic, onValueChange = { topic = it }, label = { Text("구멍 난 개념/성질") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = detail, onValueChange = { detail = it }, label = { Text("조건/이유 메모") }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.addBlankHole(topic, detail)
-                        showHoleDialog = false
-                    },
-                    enabled = topic.isNotBlank()
-                ) { Text("저장") }
+                Button(onClick = { viewModel.addBlankHole(topic, detail); showHoleDialog = false }, enabled = topic.isNotBlank(), modifier = Modifier.heightIn(min = 44.dp)) { Text("저장") }
             },
-            dismissButton = { TextButton(onClick = { showHoleDialog = false }) { Text("취소") } }
+            dismissButton = { TextButton(onClick = { showHoleDialog = false }, modifier = Modifier.heightIn(min = 44.dp)) { Text("취소") } }
         )
     }
 
@@ -470,54 +470,98 @@ fun MathRoutineScreen(
 }
 
 @Composable
-private fun StepHeaderRow(
+private fun CompactStepCard(
     stepBadge: String,
-    badgeColor: Color,
     title: String,
-    remainingSec: Int,
-    isRunning: Boolean,
-    onToggleTimer: () -> Unit,
-    onResetTimer: () -> Unit
+    checked: Boolean,
+    onToggleMain: () -> Unit,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    timerLabel: String? = null,
+    timerRunning: Boolean = false,
+    onToggleTimer: (() -> Unit)? = null,
+    detailContent: @Composable () -> Unit
 ) {
-    Row(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (timerRunning) 1.5.dp else 1.dp,
+            color = if (timerRunning) StudyPalette.MathBlue else MaterialTheme.colorScheme.outline
+        )
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            PillBadge(stepBadge, badgeColor, Color.White)
-            Spacer(modifier = Modifier.height(5.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (isRunning) badgeColor else MaterialTheme.colorScheme.surfaceVariant,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onToggleTimer() }
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable { onToggleExpand() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = if (isRunning) Color.White else badgeColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = { onToggleMain() },
+                    colors = CheckboxDefaults.colors(checkedColor = StudyPalette.MathBlue)
+                )
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "%02d:%02d".format(remainingSec / 60, remainingSec % 60),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (isRunning) Color.White else MaterialTheme.colorScheme.onSurface
+                        text = stepBadge,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = StudyPalette.MathBlue
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                     )
                 }
+                if (timerLabel != null && onToggleTimer != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (timerRunning) StudyPalette.DangerRed else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onToggleTimer() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (timerRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = if (timerRunning) Color.White else StudyPalette.MathBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = timerLabel,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (timerRunning) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "접기" else "펼치기",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
-            IconButton(onClick = onResetTimer, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.Replay, contentDescription = "초기화", modifier = Modifier.size(16.dp))
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    detailContent()
+                }
             }
         }
     }
@@ -532,9 +576,9 @@ private fun RoutineCheckItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onToggle() }
-            .padding(vertical = 2.dp),
+            .clickable { onToggle() },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
@@ -561,18 +605,24 @@ private fun LoopToggleChip(
 ) {
     Surface(
         modifier = modifier
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(10.dp),
-        color = if (checked) StudyPalette.MixedViolet else StudyPalette.MixedVioletBg,
-        border = BorderStroke(1.dp, StudyPalette.MixedViolet.copy(alpha = 0.45f))
+        color = if (checked) StudyPalette.MathBlue else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, if (checked) StudyPalette.MathBlue else MaterialTheme.colorScheme.outline)
     ) {
-        Text(
-            text = if (checked) "$label ✓" else label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-            color = if (checked) Color.White else StudyPalette.MixedViolet,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (checked) "$label ✓" else label,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (checked) Color.White else MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }
 
@@ -586,26 +636,26 @@ private fun RuleCheckRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onToggle() }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.Top
+            .clickable { onToggle() },
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
             checked = checked,
             onCheckedChange = { onToggle() },
             colors = CheckboxDefaults.colors(checkedColor = StudyPalette.SuccessGreen)
         )
-        Column(modifier = Modifier.padding(top = 6.dp)) {
+        Column {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = if (checked) StudyPalette.SuccessGreen else StudyPalette.DangerRed
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (checked) StudyPalette.SuccessGreen else MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = desc,
-                style = MaterialTheme.typography.labelSmall,
-                color = StudyPalette.Navy.copy(alpha = 0.85f)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -618,28 +668,27 @@ private fun StarredItemCard(
     onToggleMastered: () -> Unit,
     onDelete: () -> Unit
 ) {
-    SectionCard(
-        borderColor = if (item.mastered) StudyPalette.SuccessGreen.copy(alpha = 0.4f) else StudyPalette.KoreanAmber.copy(alpha = 0.45f)
-    ) {
+    SectionCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PillBadge(item.category, StudyPalette.KoreanAmberBg, StudyPalette.KoreanAmber)
-                Text(item.courseName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PillBadge(item.category, StudyPalette.MathBlueBg, StudyPalette.MathBlue)
+                Text(item.courseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
                 text = "재풀이 ${item.reviewCount}회",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = StudyPalette.MathBlue
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = item.reference,
-            style = MaterialTheme.typography.titleMedium.copy(
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.SemiBold,
                 textDecoration = if (item.mastered) TextDecoration.LineThrough else TextDecoration.None
             )
         )
@@ -648,8 +697,6 @@ private fun StarredItemCard(
             Text(item.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -657,31 +704,25 @@ private fun StarredItemCard(
         ) {
             OutlinedButton(
                 onClick = onIncrementReview,
+                modifier = Modifier.heightIn(min = 44.dp),
                 shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("재풀이 +1회", style = MaterialTheme.typography.labelMedium)
+                Text("재풀이 +1회", style = MaterialTheme.typography.bodySmall)
             }
-            Button(
+            OutlinedButton(
                 onClick = onToggleMastered,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (item.mastered) StudyPalette.RestSlate else StudyPalette.SuccessGreen
-                ),
+                modifier = Modifier.heightIn(min = 44.dp),
                 shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(if (item.mastered) "복귀" else "마스터 완료", style = MaterialTheme.typography.labelMedium)
+                Text(if (item.mastered) "복귀" else "완료", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    Icons.Rounded.DeleteOutline,
-                    contentDescription = "삭제",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
+            IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -705,41 +746,17 @@ private fun AddStarredItemDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     categories.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
-                        )
+                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
                     }
                 }
-                OutlinedTextField(
-                    value = courseName,
-                    onValueChange = { courseName = it },
-                    label = { Text("과목/교재") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = reference,
-                    onValueChange = { reference = it },
-                    label = { Text("위치/문항 (예: Theme 03 STEP UP 4번)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("막힌 지점 / 힌트 메모") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                OutlinedTextField(value = courseName, onValueChange = { courseName = it }, label = { Text("과목/교재") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = reference, onValueChange = { reference = it }, label = { Text("위치/문항 (예: Theme 03 STEP UP 4번)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("막힌 지점 / 힌트 메모") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onSave(courseName, category, reference, note) },
-                enabled = reference.isNotBlank()
-            ) { Text("담기") }
+            Button(onClick = { onSave(courseName, category, reference, note) }, enabled = reference.isNotBlank(), modifier = Modifier.heightIn(min = 44.dp)) { Text("담기") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 44.dp)) { Text("취소") } }
     )
 }

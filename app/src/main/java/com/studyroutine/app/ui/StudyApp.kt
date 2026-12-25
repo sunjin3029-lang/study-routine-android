@@ -49,9 +49,9 @@ private enum class StudyTab(
     val icon: ImageVector
 ) {
     TODAY("오늘", Icons.Rounded.Today),
-    MATH("수학 루틴", Icons.Rounded.Checklist),
+    ROUTINE("학습 루틴", Icons.Rounded.Checklist),
     PROGRESS("진도 기록", Icons.AutoMirrored.Rounded.TrendingUp),
-    SETTINGS("알림·설정", Icons.Rounded.NotificationsActive)
+    SETTINGS("알람·설정", Icons.Rounded.NotificationsActive)
 }
 
 @Composable
@@ -143,7 +143,7 @@ fun StudyApp(
                 viewModel = viewModel,
                 contentPadding = innerPadding
             )
-            StudyTab.MATH -> MathRoutineScreen(
+            StudyTab.ROUTINE -> MathRoutineScreen(
                 viewModel = viewModel,
                 contentPadding = innerPadding
             )

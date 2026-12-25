@@ -19,6 +19,7 @@ import com.studyroutine.app.data.SchedulePresets
 import com.studyroutine.app.data.StarredItem
 import com.studyroutine.app.data.StudyRepository
 import com.studyroutine.app.data.SubjectTag
+import com.studyroutine.app.data.TimerSource
 import com.studyroutine.app.notification.StudyAlarmScheduler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +27,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 class StudyViewModel(application: Application) : AndroidViewModel(application) {
@@ -114,14 +117,23 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startOrStopBlockTimer(date: LocalDate, blockId: String) {
+    fun startOrStopBlockTimer(
+        date: LocalDate,
+        blockId: String,
+        source: TimerSource = TimerSource.TIMELINE,
+        countdownTargetSec: Long? = null
+    ) {
         val dateIso = date.toString()
         val currentActive = _state.value.activeTimer
-        if (currentActive != null && currentActive.dateIso == dateIso && currentActive.blockId == blockId) {
+        if (currentActive != null &&
+            currentActive.dateIso == dateIso &&
+            currentActive.blockId == blockId &&
+            currentActive.source == source
+        ) {
             stopActiveTimer()
             return
         }
-        // Flush previous timer if running
+        // Flush previous timer if running so zero seconds are lost or double-counted
         if (currentActive != null) {
             stopActiveTimer()
         }
@@ -134,10 +146,42 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                     dateIso = dateIso,
                     blockId = blockId,
                     startedAtEpochMs = now,
-                    accumulatedBeforeStartSec = existingSec
+                    accumulatedBeforeStartSec = existingSec,
+                    source = source,
+                    countdownTargetSec = countdownTargetSec,
+                    sessionBaseSec = 0L
                 )
             )
         }
+    }
+
+    fun startOrStopMathStepTimer(date: LocalDate, source: TimerSource, targetSec: Long) {
+        val pattern = recordFor(date).pattern
+        val blocks = SchedulePresets.blocksFor(pattern).filter { it.kind == BlockKind.STUDY }
+        val targetBlock = when (source) {
+            TimerSource.MATH_STEP1_SCAN -> blocks.firstOrNull { it.isCore } ?: blocks.firstOrNull { it.subject == SubjectTag.MATH }
+            TimerSource.MATH_STEP3_BLANK -> blocks.firstOrNull { it.isMathReview } ?: blocks.firstOrNull { it.subject == SubjectTag.MATH }
+            else -> blocks.firstOrNull { it.subject == SubjectTag.MATH }
+        } ?: blocks.firstOrNull() ?: return
+
+        startOrStopBlockTimer(
+            date = date,
+            blockId = targetBlock.id,
+            source = source,
+            countdownTargetSec = targetSec
+        )
+    }
+
+    fun remainingCountdownSecondsFor(source: TimerSource, defaultSec: Long, nowMs: Long): Long {
+        val active = _state.value.activeTimer ?: return defaultSec
+        if (active.source != source) return defaultSec
+        val target = active.countdownTargetSec ?: defaultSec
+        val sessionElapsed = active.sessionBaseSec + ((nowMs - active.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+        return (target - sessionElapsed).coerceAtLeast(0L)
+    }
+
+    fun isTimerRunningForSource(source: TimerSource): Boolean {
+        return _state.value.activeTimer?.source == source
     }
 
     fun stopActiveTimer() {
@@ -418,7 +462,11 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun exportBackupJson(): String = StudyRepository.exportJson(_state.value)
+    fun exportBackupJson(): String {
+        val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        updateState { it.copy(lastBackupAtIso = nowLabel) }
+        return StudyRepository.exportJson(_state.value)
+    }
 
     fun importBackupJson(raw: String): Result<Unit> {
         return StudyRepository.importJson(raw).map { imported ->

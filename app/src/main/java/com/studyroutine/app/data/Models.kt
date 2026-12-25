@@ -257,11 +257,23 @@ data class AlarmSettings(
 )
 
 @Serializable
+enum class TimerSource {
+    TIMELINE,
+    MATH_STEP1_SCAN,
+    MATH_STEP3_BLANK,
+    VOCA_STUDY,
+    VOCA_EXAM
+}
+
+@Serializable
 data class ActiveTimerState(
     val dateIso: String,
     val blockId: String,
     val startedAtEpochMs: Long,
-    val accumulatedBeforeStartSec: Long
+    val accumulatedBeforeStartSec: Long,
+    val source: TimerSource = TimerSource.TIMELINE,
+    val countdownTargetSec: Long? = null,
+    val sessionBaseSec: Long = 0L
 )
 
 @Serializable
@@ -272,5 +284,6 @@ data class AppState(
     val courses: List<CourseProgress> = SchedulePresets.defaultCourses(),
     val progressLogs: List<ProgressLogEntry> = emptyList(),
     val alarmSettings: AlarmSettings = AlarmSettings(),
-    val activeTimer: ActiveTimerState? = null
+    val activeTimer: ActiveTimerState? = null,
+    val lastBackupAtIso: String? = null
 )

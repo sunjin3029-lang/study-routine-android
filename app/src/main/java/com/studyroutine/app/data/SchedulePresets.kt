@@ -367,6 +367,12 @@ object SchedulePresets {
         else -> DayPattern.WEEKDAY_1
     }
 
+    fun patternsFor(date: LocalDate): List<DayPattern> = when (date.dayOfWeek) {
+        DayOfWeek.SATURDAY -> listOf(DayPattern.SAT_BRUNCH, DayPattern.SAT_DINNER)
+        DayOfWeek.SUNDAY -> listOf(DayPattern.SUN_MORNING, DayPattern.SUN_LUNCH, DayPattern.SUN_DINNER)
+        else -> listOf(DayPattern.WEEKDAY_1, DayPattern.WEEKDAY_2)
+    }
+
     fun defaultCourses(): List<CourseProgress> = listOf(
         CourseProgress(
             id = "course_algebra",

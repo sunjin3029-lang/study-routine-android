@@ -2,14 +2,15 @@ package com.studyroutine.app.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.studyroutine.app.data.CourseProgress
 import com.studyroutine.app.data.ProgressLogEntry
@@ -81,12 +83,14 @@ fun ProgressScreen(
     var editTargetCourse by remember { mutableStateOf<CourseProgress?>(null) }
     var showNewCourseDialog by remember { mutableStateOf(false) }
 
+    val coursePairs = remember(state.courses) { state.courses.chunked(2) }
+
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -97,42 +101,25 @@ fun ProgressScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "시발점 ~1/15 대수 · ~2/28 3과목 완강",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = StudyPalette.MathBlue
-                    )
-                    Text(
-                        text = "진도 기록 & 통계",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                Text(
+                    text = "진도 기록",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
                 OutlinedButton(
                     onClick = { showNewCourseDialog = true },
+                    modifier = Modifier.heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("과목 추가", style = MaterialTheme.typography.labelMedium)
+                    Text("과목 추가", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
                 }
             }
         }
 
-        // Course Cards
-        items(state.courses, key = { it.id }) { course ->
-            CourseProgressCard(
-                today = today,
-                course = course,
-                onQuickPlusOne = { viewModel.quickIncrementCourse(course.id, 1) },
-                onDetailLog = { logTargetCourse = course },
-                onEdit = { editTargetCourse = course }
-            )
-        }
-
-        // 7-Day Net Study Bar Chart
+        // 1. TOP: Recent 7-Day Net Study Bar Chart
         item {
             WeeklyStudyChartCard(
                 dates = last7Days,
@@ -141,7 +128,7 @@ fun ProgressScreen(
             )
         }
 
-        // Daily Subject Balance Card
+        // 2. TOP: Daily Subject Balance Card
         item {
             SubjectBalanceCard(
                 mathSec = todaySubjects[SubjectTag.MATH] ?: 0L,
@@ -150,13 +137,44 @@ fun ProgressScreen(
             )
         }
 
-        // Progress Log History
+        // 3. MIDDLE: Compact 2-Column Course Progress Grid
+        item {
+            Text(
+                text = "과목별 완강 진도",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+
+        items(coursePairs) { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                pair.forEach { course ->
+                    CompactCourseGridCard(
+                        today = today,
+                        course = course,
+                        onQuickPlusOne = { viewModel.quickIncrementCourse(course.id, 1) },
+                        onDetailLog = { logTargetCourse = course },
+                        onEdit = { editTargetCourse = course },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        // 4. BOTTOM: Recent Progress Logs
         item {
             Text(
                 text = "최근 진도 기록",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 12.dp)
             )
         }
 
@@ -164,7 +182,7 @@ fun ProgressScreen(
             item {
                 SectionCard {
                     Text(
-                        text = "아직 기록된 진도가 없습니다. 위 과목 카드에서 '+1' 또는 '상세 기록'을 눌러 시작해보세요.",
+                        text = "아직 기록된 진도가 없습니다. 과목 카드의 '+1' 또는 카드를 눌러 기록해보세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -217,94 +235,76 @@ fun ProgressScreen(
 }
 
 @Composable
-private fun CourseProgressCard(
+private fun CompactCourseGridCard(
     today: LocalDate,
     course: CourseProgress,
     onQuickPlusOne: () -> Unit,
     onDetailLog: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = subjectColors(course.subject)
     val dDay = SchedulePresets.dDayText(today, course.targetDateIso)
     val pace = SchedulePresets.recommendedDailyPace(today, course)
 
-    SectionCard {
+    SectionCard(
+        modifier = modifier.clickable { onDetailLog() }
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillBadge(course.subject.label, colors.softBg, colors.accent)
-                Text(course.title, style = MaterialTheme.typography.titleMedium)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PillBadge(dDay, StudyPalette.Navy, Color.White)
-                IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        Icons.Rounded.Edit,
-                        contentDescription = "수정",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            PillBadge(dDay, StudyPalette.Navy, Color.White)
+            IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "수정",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = "${course.completedUnits} / ${course.totalUnits} ${course.unitLabel} (${(course.fraction * 100).toInt()}%)",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.accent
-            )
-            Text(
-                text = "권장 $pace · 목표 ${course.targetDateIso}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = course.title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${course.completedUnits}/${course.totalUnits}${course.unitLabel} · ${(course.fraction * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.accent
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         LinearProgressIndicator(
             progress = { course.fraction },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
             color = colors.accent,
             trackColor = colors.accent.copy(alpha = 0.14f)
         )
-        if (course.note.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = course.note,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = pace,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onQuickPlusOne,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Button(
-                onClick = onQuickPlusOne,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("+1 ${course.unitLabel}", style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onDetailLog,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("상세 기록 (이해도)", style = MaterialTheme.typography.labelMedium)
-            }
+            Text("+1 ${course.unitLabel}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -329,8 +329,8 @@ private fun WeeklyStudyChartCard(
         ) {
             Text("최근 7일 순공 시간", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "기준선 8시간 · 연속 ${streakDays}일",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                text = "목표 8h · 연속 ${streakDays}일",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                 color = StudyPalette.SuccessGreen
             )
         }
@@ -338,14 +338,13 @@ private fun WeeklyStudyChartCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(132.dp)
         ) {
             val count = minutesList.size
             val slotW = size.width / count
             val barW = slotW * 0.54f
             val chartH = size.height
 
-            // 8h dashed goal line
             val goalY = chartH * (1f - (480f / maxScale.toFloat()))
             drawLine(
                 color = goalColor,
@@ -384,12 +383,12 @@ private fun WeeklyStudyChartCard(
                 ) {
                     Text(
                         text = if (minutesList[idx] == 0) "-" else "%.1fh".format(hrs),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                         color = if (minutesList[idx] >= 480) StudyPalette.SuccessGreen else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = d.format(formatter),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -407,11 +406,11 @@ private fun SubjectBalanceCard(
     SectionCard {
         Text("오늘 과목별 일일 비중", style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(10.dp))
-        SubjectBalanceRow("수학", mathSec, 300, "목표 4.5~5h", StudyPalette.MathBlue)
+        SubjectBalanceRow("수학", mathSec, 300, "4.5~5h", StudyPalette.MathBlue)
         Spacer(modifier = Modifier.height(8.dp))
-        SubjectBalanceRow("영어", engSec, 120, "목표 1.5~2h", StudyPalette.EnglishTeal)
+        SubjectBalanceRow("영어", engSec, 120, "1.5~2h", StudyPalette.EnglishTeal)
         Spacer(modifier = Modifier.height(8.dp))
-        SubjectBalanceRow("국어", korSec, 90, "목표 1~1.5h", StudyPalette.KoreanAmber)
+        SubjectBalanceRow("국어", korSec, 90, "1~1.5h", StudyPalette.KoreanAmber)
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier
@@ -421,8 +420,8 @@ private fun SubjectBalanceCard(
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("탐구 영역", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("3월 시작 예정", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = StudyPalette.RestSlate)
+            Text("탐구 영역", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("3월 시작 예정", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = StudyPalette.RestSlate)
         }
     }
 }
@@ -438,8 +437,8 @@ private fun SubjectBalanceRow(
     val progress = (actualSec.toFloat() / (targetMin * 60f)).coerceIn(0f, 1f)
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("$label · ${SchedulePresets.formatSecondsKorean(actualSec)}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-            Text(targetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$label · ${SchedulePresets.formatSecondsKorean(actualSec)}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
+            Text("목표 $targetLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.height(4.dp))
         LinearProgressIndicator(
@@ -463,7 +462,7 @@ private fun ProgressLogRow(entry: ProgressLogEntry) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(entry.courseTitle, style = MaterialTheme.typography.titleMedium)
+                Text(entry.courseTitle, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                 PillBadge(
                     text = if (entry.deltaUnits >= 0) "+${entry.deltaUnits}" else "${entry.deltaUnits}",
                     backgroundColor = StudyPalette.MathBlueBg,
@@ -472,7 +471,7 @@ private fun ProgressLogRow(entry: ProgressLogEntry) {
             }
             Text(
                 text = entry.dateIso,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -487,7 +486,7 @@ private fun ProgressLogRow(entry: ProgressLogEntry) {
         }
         if (entry.memo.isNotBlank()) {
             Spacer(modifier = Modifier.height(2.dp))
-            Text(entry.memo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(entry.memo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -524,10 +523,10 @@ private fun LogProgressDialog(
                 )
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("체감 이해도", style = MaterialTheme.typography.labelMedium)
+                        Text("체감 이해도", style = MaterialTheme.typography.bodySmall)
                         Text(
-                            text = "${understanding.toInt()}% (목표 70% 완주!)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            text = "${understanding.toInt()}% (목표 70%)",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                             color = if (understanding >= 70f) StudyPalette.SuccessGreen else StudyPalette.KoreanAmber
                         )
                     }
@@ -547,11 +546,12 @@ private fun LogProgressDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(deltaText.toIntOrNull() ?: 1, rangeText, understanding.toInt(), memo)
-            }) { Text("기록 저장") }
+            Button(
+                onClick = { onSave(deltaText.toIntOrNull() ?: 1, rangeText, understanding.toInt(), memo) },
+                modifier = Modifier.heightIn(min = 44.dp)
+            ) { Text("기록 저장") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 44.dp)) { Text("취소") } }
     )
 }
 
@@ -578,60 +578,22 @@ private fun EditCourseDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     subjectOptions.forEach { tag ->
-                        FilterChip(
-                            selected = subject == tag,
-                            onClick = { subject = tag },
-                            label = { Text(tag.label) }
-                        )
+                        FilterChip(selected = subject == tag, onClick = { subject = tag }, label = { Text(tag.label) })
                     }
                 }
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("과목/교재명") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("과목/교재명") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = completed,
-                        onValueChange = { v -> completed = v.filter { it.isDigit() } },
-                        label = { Text("현재 완료") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = total,
-                        onValueChange = { v -> total = v.filter { it.isDigit() } },
-                        label = { Text("총량") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = unit,
-                        onValueChange = { unit = it },
-                        label = { Text("단위") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.9f)
-                    )
+                    OutlinedTextField(value = completed, onValueChange = { v -> completed = v.filter { it.isDigit() } }, label = { Text("완료") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = total, onValueChange = { v -> total = v.filter { it.isDigit() } }, label = { Text("총량") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("단위") }, singleLine = true, modifier = Modifier.weight(0.9f))
                 }
-                OutlinedTextField(
-                    value = target,
-                    onValueChange = { target = it },
-                    label = { Text("목표일 (YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("목표 메모") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                OutlinedTextField(value = target, onValueChange = { target = it }, label = { Text("목표일 (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("목표 메모") }, modifier = Modifier.fillMaxWidth())
                 if (onDelete != null) {
                     TextButton(
                         onClick = onDelete,
-                        colors = ButtonDefaults.textButtonColors(contentColor = StudyPalette.DangerRed)
+                        colors = ButtonDefaults.textButtonColors(contentColor = StudyPalette.DangerRed),
+                        modifier = Modifier.heightIn(min = 44.dp)
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -642,20 +604,11 @@ private fun EditCourseDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    onSave(
-                        title,
-                        subject,
-                        unit,
-                        completed.toIntOrNull() ?: 0,
-                        total.toIntOrNull() ?: 30,
-                        target,
-                        note
-                    )
-                },
-                enabled = title.isNotBlank()
+                onClick = { onSave(title, subject, unit, completed.toIntOrNull() ?: 0, total.toIntOrNull() ?: 30, target, note) },
+                enabled = title.isNotBlank(),
+                modifier = Modifier.heightIn(min = 44.dp)
             ) { Text("저장") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 44.dp)) { Text("취소") } }
     )
 }
