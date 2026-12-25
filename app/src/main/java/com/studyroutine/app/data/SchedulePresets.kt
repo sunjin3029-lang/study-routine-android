@@ -168,7 +168,7 @@ object SchedulePresets {
                 kind = BlockKind.STUDY,
                 subject = SubjectTag.MATH,
                 badge = "토요 ② · 기출",
-                title = "워크북 대체 EBSi 무료 기출",
+                title = "워크북",
                 subtitle = "단원 종료 시 3점~쉬운 4점 기출 10~15문제로 적용 감각 채우기"
             ),
             ScheduleBlock(
@@ -203,7 +203,7 @@ object SchedulePresets {
                 kind = BlockKind.STUDY,
                 subject = SubjectTag.MATH,
                 badge = "토요 ② · 기출",
-                title = "워크북 대체 EBSi 무료 기출",
+                title = "워크북",
                 subtitle = "단원 종료 시 3점~쉬운 4점 기출 10~15문제 풀기"
             ),
             ScheduleBlock(
