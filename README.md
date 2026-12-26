@@ -19,9 +19,9 @@
 
 ## APK 설치 방법
 
-1. **[Releases](https://github.com/sunjin3029-lang/study-routine-android/releases)** 페이지에서 최신 `.apk` 파일(`StudyRoutine-v2.1.1.apk`)을 다운로드합니다.
-   - 바로 다운로드: [StudyRoutine-v2.1.1.apk](https://github.com/sunjin3029-lang/study-routine-android/raw/main/releases/StudyRoutine-v2.1.1.apk)
-2. **기존 임시 서명 버전(`v2.1.0` 이하) 사용자**: 기존 앱에서 백업 후 이번 1번만 삭제하고 `v2.1.1`을 설치한 뒤 복원하세요. 이후 모든 업데이트는 삭제 없이 바로 덮어쓰기 됩니다!
+1. **[Releases](https://github.com/sunjin3029-lang/study-routine-android/releases)** 페이지에서 최신 `.apk` 파일(`StudyRoutine-v2.1.2.apk`)을 다운로드합니다.
+   - 바로 다운로드: [StudyRoutine-v2.1.2.apk](https://github.com/sunjin3029-lang/study-routine-android/raw/main/releases/StudyRoutine-v2.1.2.apk)
+2. **`v2.1.1` 사용자는 삭제하지 말고 그대로 덮어쓰기 설치**하세요! (`v2.1.0` 이하 임시 서명 버전만 1회 백업→삭제→설치→복원)
 3. 첫 실행 시 알림 권한을 허용하고 **알람·설정** 탭의 **테스트** 버튼으로 알림 동작을 확인하세요.
 
 ## 직접 빌드

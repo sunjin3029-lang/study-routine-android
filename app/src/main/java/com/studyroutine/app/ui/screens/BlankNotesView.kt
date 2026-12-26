@@ -3,6 +3,7 @@ package com.studyroutine.app.ui.screens
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -60,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,91 +111,120 @@ fun BlankNotesSection(
     val mathCourses = remember(state.courses) {
         state.courses.filter { it.subject == SubjectTag.MATH }
     }
-    var selectedCourseFilterId by remember { mutableStateOf<String?>(null) }
-    var showUploadDialog by remember { mutableStateOf(false) }
-    var uploadModeIsCamera by remember { mutableStateOf(true) }
+    var selectedCourseFilterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showUploadDialog by rememberSaveable { mutableStateOf(false) }
+    var uploadModeIsCamera by rememberSaveable { mutableStateOf(true) }
 
-    // Pending capture metadata kept across external camera/gallery intent
-    var pendingCourseId by remember { mutableStateOf("") }
-    var pendingCourseTitle by remember { mutableStateOf("") }
-    var pendingLectureNumber by remember { mutableIntStateOf(1) }
-    var pendingStageTag by remember { mutableStateOf(STAGE_TAGS.first()) }
-    var pendingMemo by remember { mutableStateOf("") }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraTempFile by remember { mutableStateOf<File?>(null) }
+    // Persist pending metadata across external camera/gallery Activity recreation
+    var pendingCourseId by rememberSaveable { mutableStateOf("") }
+    var pendingCourseTitle by rememberSaveable { mutableStateOf("") }
+    var pendingLectureNumber by rememberSaveable { mutableIntStateOf(1) }
+    var pendingStageTag by rememberSaveable { mutableStateOf(STAGE_TAGS.first()) }
+    var pendingMemo by rememberSaveable { mutableStateOf("") }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var launchGalleryAfterPermission by rememberSaveable { mutableStateOf(false) }
 
+    var hasPhotoPerm by remember { mutableStateOf(BlankNoteImageStore.hasPhotoReadPermission(context)) }
     var viewingPhoto by remember { mutableStateOf<BlankNotePhoto?>(null) }
     var editingPhoto by remember { mutableStateOf<BlankNotePhoto?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
 
-    val galleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            isProcessing = true
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    viewModel.addBlankNotePhotosFromUris(
-                        courseId = pendingCourseId,
-                        courseTitle = pendingCourseTitle,
-                        lectureNumber = pendingLectureNumber,
-                        stageTag = pendingStageTag,
-                        memo = pendingMemo,
-                        uris = uris
-                    )
-                }
-                isProcessing = false
-                res.onSuccess { count ->
-                    onShowMessage("${pendingCourseTitle} ${pendingLectureNumber}강 백지 노트 ${count}장 저장됨")
-                }.onFailure {
-                    onShowMessage("사진 저장 실패: ${it.message}")
-                }
+    fun importPickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        isProcessing = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                viewModel.addBlankNotePhotosFromUris(
+                    courseId = pendingCourseId.ifBlank { mathCourses.firstOrNull()?.id ?: "course_algebra" },
+                    courseTitle = pendingCourseTitle.ifBlank { mathCourses.firstOrNull()?.title ?: "수학" },
+                    lectureNumber = pendingLectureNumber,
+                    stageTag = pendingStageTag,
+                    memo = pendingMemo,
+                    uris = uris,
+                    resolverContext = context
+                )
             }
+            isProcessing = false
+            res.onSuccess { count ->
+                onShowMessage("${pendingCourseTitle.ifBlank { "수학" }} ${pendingLectureNumber}강 백지 노트 ${count}장 저장됨")
+            }.onFailure {
+                onShowMessage("사진 저장 실패: ${it.message}")
+            }
+        }
+    }
+
+    val legacyGalleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris -> importPickedUris(uris) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris -> importPickedUris(uris) }
+
+    fun openGalleryPicker() {
+        runCatching {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.onFailure {
+            legacyGalleryLauncher.launch("image/*")
+        }
+    }
+
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val granted = BlankNoteImageStore.hasPhotoReadPermission(context)
+        hasPhotoPerm = granted
+        if (launchGalleryAfterPermission) {
+            launchGalleryAfterPermission = false
+            // Proceed to official Photo Picker even on partial/selected access
+            openGalleryPicker()
+        } else if (granted) {
+            onShowMessage("사진 접근 권한이 허용되었습니다.")
+        } else {
+            onShowMessage("사진 권한이 제한되어도 사진 선택기에서 직접 고를 수 있습니다.")
         }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { saved ->
-        val uri = pendingCameraUri
-        val tempFile = pendingCameraTempFile
-        if (saved && uri != null) {
+        val tempFile = pendingCameraFilePath?.let { File(it) }
+        if (saved && tempFile != null && tempFile.exists()) {
             isProcessing = true
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    viewModel.addBlankNotePhotosFromUris(
-                        courseId = pendingCourseId,
-                        courseTitle = pendingCourseTitle,
+                    viewModel.addBlankNotePhotoFromFile(
+                        courseId = pendingCourseId.ifBlank { mathCourses.firstOrNull()?.id ?: "course_algebra" },
+                        courseTitle = pendingCourseTitle.ifBlank { mathCourses.firstOrNull()?.title ?: "수학" },
                         lectureNumber = pendingLectureNumber,
                         stageTag = pendingStageTag,
                         memo = pendingMemo,
-                        uris = listOf(uri)
+                        sourceFile = tempFile
                     )
                 }
-                tempFile?.delete()
-                pendingCameraUri = null
-                pendingCameraTempFile = null
+                tempFile.delete()
+                pendingCameraFilePath = null
                 isProcessing = false
                 res.onSuccess {
-                    onShowMessage("${pendingCourseTitle} ${pendingLectureNumber}강 백지 노트 촬영·저장됨")
+                    onShowMessage("${pendingCourseTitle.ifBlank { "수학" }} ${pendingLectureNumber}강 백지 노트 촬영·저장됨")
                 }.onFailure {
                     onShowMessage("사진 저장 실패: ${it.message}")
                 }
             }
         } else {
             tempFile?.delete()
-            pendingCameraUri = null
-            pendingCameraTempFile = null
+            pendingCameraFilePath = null
         }
     }
 
     val filteredPhotos = remember(state.blankNotePhotos, selectedCourseFilterId) {
-        val list = if (selectedCourseFilterId == null) {
+        if (selectedCourseFilterId == null) {
             state.blankNotePhotos
         } else {
             state.blankNotePhotos.filter { it.courseId == selectedCourseFilterId }
         }
-        list
     }
 
     val groupedByLecture = remember(filteredPhotos) {
@@ -232,6 +263,25 @@ fun BlankNotesSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (!hasPhotoPerm) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        launchGalleryAfterPermission = false
+                        photoPermissionLauncher.launch(BlankNoteImageStore.requiredPhotoPermissions())
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "사진 접근 권한 허용하기",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = StudyPalette.KoreanAmber
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -376,14 +426,20 @@ fun BlankNotesSection(
                 if (uploadModeIsCamera) {
                     runCatching {
                         val (uri, tempFile) = BlankNoteImageStore.createCameraCaptureUri(context)
-                        pendingCameraUri = uri
-                        pendingCameraTempFile = tempFile
+                        pendingCameraFilePath = tempFile.absolutePath
                         cameraLauncher.launch(uri)
                     }.onFailure {
+                        pendingCameraFilePath = null
                         onShowMessage("카메라 실행 실패: ${it.message}")
                     }
                 } else {
-                    galleryLauncher.launch("image/*")
+                    if (BlankNoteImageStore.hasPhotoReadPermission(context)) {
+                        hasPhotoPerm = true
+                        openGalleryPicker()
+                    } else {
+                        launchGalleryAfterPermission = true
+                        photoPermissionLauncher.launch(BlankNoteImageStore.requiredPhotoPermissions())
+                    }
                 }
             }
         )
@@ -505,11 +561,17 @@ fun FullscreenBlankNoteViewerDialog(
     onEditMeta: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = photo.fileName) {
-        value = withContext(Dispatchers.IO) {
+    val loadResult by produceState<Pair<Boolean, Bitmap?>>(
+        initialValue = false to null,
+        key1 = photo.fileName
+    ) {
+        val decoded = withContext(Dispatchers.IO) {
             BlankNoteImageStore.decodeScaledBitmap(context, photo.fileName, 1600)
         }
+        value = true to decoded
     }
+    val loadDone = loadResult.first
+    val bitmap = loadResult.second
 
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -554,22 +616,33 @@ fun FullscreenBlankNoteViewerDialog(
                 contentAlignment = Alignment.Center
             ) {
                 val loaded = bitmap
-                if (loaded != null) {
-                    Image(
-                        bitmap = loaded.asImageBitmap(),
-                        contentDescription = "${photo.courseTitle} ${photo.lectureNumber}강 백지 노트",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            )
-                    )
-                } else {
-                    Text("이미지를 불러오는 중...", color = Color(0xFFCBD5E1))
+                when {
+                    loaded != null -> {
+                        Image(
+                            bitmap = loaded.asImageBitmap(),
+                            contentDescription = "${photo.courseTitle} ${photo.lectureNumber}강 백지 노트",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
+                        )
+                    }
+                    loadDone -> {
+                        Text(
+                            text = "이미지 파일을 찾을 수 없습니다.\nZIP 백업 복원이 필요하거나 삭제된 파일일 수 있어요.",
+                            color = Color(0xFFFCA5A5),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                    else -> {
+                        Text("이미지를 불러오는 중...", color = Color(0xFFCBD5E1))
+                    }
                 }
             }
 

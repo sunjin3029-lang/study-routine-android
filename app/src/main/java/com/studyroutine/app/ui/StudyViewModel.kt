@@ -1,6 +1,7 @@
 package com.studyroutine.app.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
@@ -733,10 +735,10 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         lectureNumber: Int,
         stageTag: String,
         memo: String,
-        uris: List<Uri>
+        uris: List<Uri>,
+        resolverContext: Context = getApplication()
     ): Result<Int> = runCatching {
         require(uris.isNotEmpty()) { "선택된 사진이 없습니다." }
-        val app = getApplication<Application>()
         val now = LocalDateTime.now()
         val dateIso = now.toLocalDate().toString()
         val atLabel = now.format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"))
@@ -744,7 +746,7 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         val created = mutableListOf<BlankNotePhoto>()
 
         for (uri in uris) {
-            val fileName = BlankNoteImageStore.importAndCompress(app, uri).getOrThrow()
+            val fileName = BlankNoteImageStore.importAndCompress(resolverContext, uri).getOrThrow()
             created.add(
                 BlankNotePhoto(
                     courseId = courseId,
@@ -765,6 +767,32 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         created.size
+    }
+
+    fun addBlankNotePhotoFromFile(
+        courseId: String,
+        courseTitle: String,
+        lectureNumber: Int,
+        stageTag: String,
+        memo: String,
+        sourceFile: File
+    ): Result<Int> = runCatching {
+        val fileName = BlankNoteImageStore.importFromFile(getApplication(), sourceFile).getOrThrow()
+        val now = LocalDateTime.now()
+        val entry = BlankNotePhoto(
+            courseId = courseId,
+            courseTitle = courseTitle,
+            lectureNumber = lectureNumber.coerceAtLeast(1),
+            stageTag = stageTag,
+            fileName = fileName,
+            memo = memo.trim(),
+            createdDateIso = now.toLocalDate().toString(),
+            createdAtLabel = now.format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"))
+        )
+        updateState { current ->
+            current.copy(blankNotePhotos = listOf(entry) + current.blankNotePhotos)
+        }
+        1
     }
 
     fun deleteBlankNotePhoto(photoId: String) {
