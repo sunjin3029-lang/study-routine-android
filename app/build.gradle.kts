@@ -1,9 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+val localSigningProps = Properties().apply {
+    val propsFile = file("${System.getProperty("user.home")}/.android/study-routine-signing.properties")
+    if (propsFile.exists()) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
+
+val releaseKeystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
+    ?: localSigningProps.getProperty("storeFile")
+val releaseStorePassword: String? = System.getenv("SIGNING_STORE_PASSWORD")
+    ?: localSigningProps.getProperty("storePassword")
+val releaseKeyAlias: String? = System.getenv("SIGNING_KEY_ALIAS")
+    ?: localSigningProps.getProperty("keyAlias")
+val releaseKeyPassword: String? = System.getenv("SIGNING_KEY_PASSWORD")
+    ?: localSigningProps.getProperty("keyPassword")
+val hasReleaseSigning: Boolean = !releaseKeystorePath.isNullOrBlank() &&
+    file(releaseKeystorePath).exists() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.studyroutine.app"
@@ -13,16 +36,31 @@ android {
         applicationId = "com.studyroutine.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.1.0"
+        versionCode = 5
+        versionName = "2.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
