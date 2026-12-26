@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
@@ -93,6 +92,7 @@ fun MathRoutineScreen(
     var step3Expanded by remember { mutableStateOf(false) }
     var step4Expanded by remember { mutableStateOf(false) }
     var rulesExpanded by remember { mutableStateOf(false) }
+    var mathSubTab by rememberSaveable { mutableStateOf(0) } // 0 = 루틴 체크, 1 = 백지 노트
 
     val filteredStarred = state.starredItems.filter { it.mastered == showMasteredOnly }
 
@@ -159,6 +159,35 @@ fun MathRoutineScreen(
                 )
             }
         } else {
+            // Math Sub-Toggle: [루틴 체크 | 백지 노트]
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = mathSubTab == 0,
+                        onClick = { mathSubTab = 0 },
+                        label = { Text("루틴 체크") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                    FilterChip(
+                        selected = mathSubTab == 1,
+                        onClick = { mathSubTab = 1 },
+                        label = { Text("백지 노트 (${state.blankNotePhotos.size})") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                }
+            }
+
+            if (mathSubTab == 1) {
+                item {
+                    BlankNotesSection(
+                        viewModel = viewModel,
+                        onShowMessage = onShowMessage
+                    )
+                }
+            } else {
             // Compact Summary Strip
             item {
                 Surface(
@@ -273,16 +302,29 @@ fun MathRoutineScreen(
                         LoopToggleChip("④ 내일체크", routine.step3Loop4MarkForTomorrow, { viewModel.updateMathRoutine(selectedDate) { it.copy(step3Loop4MarkForTomorrow = !it.step3Loop4MarkForTomorrow) } }, Modifier.weight(1f))
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { showHoleDialog = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("백지 구멍 기록하기", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showHoleDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("구멍 기록", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                        Button(
+                            onClick = { mathSubTab = 1 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("백지 노트 사진", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        }
                     }
                 }
             }
@@ -415,6 +457,7 @@ fun MathRoutineScreen(
                         onDelete = { viewModel.deleteStarredItem(item.id) }
                     )
                 }
+            }
             }
         }
     }

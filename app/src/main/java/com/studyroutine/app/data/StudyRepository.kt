@@ -3,7 +3,15 @@ package com.studyroutine.app.data
 import android.content.Context
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class StudyRepository(private val context: Context) {
 
@@ -56,6 +64,84 @@ class StudyRepository(private val context: Context) {
             val trimmed = raw.trim()
             require(trimmed.startsWith("{")) { "올바른 JSON 백업 파일이 아닙니다." }
             json.decodeFromString<AppState>(trimmed)
+        }
+
+        /**
+         * Exports AppState JSON and all existing blank-note JPEG/PNG images into a single ZIP stream.
+         * Returns the number of photo files written.
+         */
+        fun exportZipToStream(
+            state: AppState,
+            notesDir: File,
+            outputStream: OutputStream
+        ): Int {
+            var photoCount = 0
+            ZipOutputStream(outputStream.buffered()).use { zos ->
+                // 1. State JSON entry
+                zos.putNextEntry(ZipEntry(FILE_NAME))
+                zos.write(exportJson(state).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                // 2. Unique blank note image entries
+                val seen = mutableSetOf<String>()
+                for (photo in state.blankNotePhotos) {
+                    val safeName = File(photo.fileName).name
+                    if (!seen.add(safeName)) continue
+                    val imgFile = File(notesDir, safeName)
+                    if (imgFile.exists() && imgFile.isFile) {
+                        zos.putNextEntry(ZipEntry("${BlankNoteImageStore.NOTES_DIR_NAME}/$safeName"))
+                        FileInputStream(imgFile).use { fis -> fis.copyTo(zos) }
+                        zos.closeEntry()
+                        photoCount++
+                    }
+                }
+            }
+            return photoCount
+        }
+
+        /**
+         * Restores AppState JSON and blank-note images from a unified ZIP stream.
+         * Uses basename stripping to guard against zip-slip path traversal.
+         */
+        fun importZipFromStream(
+            inputStream: InputStream,
+            notesDir: File
+        ): Result<Pair<AppState, Int>> = runCatching {
+            if (!notesDir.exists()) notesDir.mkdirs()
+            var jsonRaw: String? = null
+            var restoredPhotos = 0
+            val allowedExt = setOf("jpg", "jpeg", "png")
+
+            ZipInputStream(inputStream.buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val normalizedName = entry.name.replace('\\', '/')
+                    if (!entry.isDirectory) {
+                        when {
+                            normalizedName == FILE_NAME || normalizedName.endsWith("/$FILE_NAME") -> {
+                                val buf = ByteArrayOutputStream()
+                                zis.copyTo(buf)
+                                jsonRaw = buf.toString(Charsets.UTF_8.name())
+                            }
+                            normalizedName.startsWith("${BlankNoteImageStore.NOTES_DIR_NAME}/") -> {
+                                val safeName = File(normalizedName).name
+                                val ext = safeName.substringAfterLast('.', "").lowercase()
+                                if (safeName.isNotBlank() && ext in allowedExt) {
+                                    val target = File(notesDir, safeName)
+                                    FileOutputStream(target).use { fos -> zis.copyTo(fos) }
+                                    restoredPhotos++
+                                }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            val raw = jsonRaw ?: error("ZIP 안에 study_routine_state.json 파일이 없습니다.")
+            val state = importJson(raw).getOrThrow()
+            state to restoredPhotos
         }
     }
 }

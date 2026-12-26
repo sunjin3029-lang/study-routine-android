@@ -278,6 +278,19 @@ data class ActiveTimerState(
 )
 
 @Serializable
+data class BlankNotePhoto(
+    val id: String = UUID.randomUUID().toString(),
+    val courseId: String,
+    val courseTitle: String,
+    val lectureNumber: Int,
+    val stageTag: String = "① 1차 백지",
+    val fileName: String,
+    val memo: String = "",
+    val createdDateIso: String,
+    val createdAtLabel: String
+)
+
+@Serializable
 data class AppState(
     val dailyRecords: Map<String, DailyRecord> = emptyMap(),
     val blankHoles: List<BlankReviewHole> = emptyList(),
@@ -287,5 +300,6 @@ data class AppState(
     val alarmSettings: AlarmSettings = AlarmSettings(),
     val activeTimer: ActiveTimerState? = null,
     val lastBackupAtIso: String? = null,
-    val vocaState: VocaState = VocaState()
+    val vocaState: VocaState = VocaState(),
+    val blankNotePhotos: List<BlankNotePhoto> = emptyList()
 )

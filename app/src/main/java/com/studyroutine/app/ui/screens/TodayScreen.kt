@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -120,9 +122,13 @@ fun TodayScreen(
     }
 
     val pendingHoles = state.blankHoles.filter { it.recheckedDateIso == null }
+    val recentNotePhotos = remember(state.blankNotePhotos, selectedDate) {
+        viewModel.recentBlankNotePhotos(selectedDate, limit = 6)
+    }
     var showPatternSheet by remember { mutableStateOf(false) }
     var showAddHoleDialog by remember { mutableStateOf(false) }
     var editingBlock by remember { mutableStateOf<ScheduleBlock?>(null) }
+    var viewingPhoto by remember { mutableStateOf<com.studyroutine.app.data.BlankNotePhoto?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -162,6 +168,8 @@ fun TodayScreen(
             CompactThreeMinCheckCard(
                 checked = record.morning3MinChecked,
                 pendingHoles = pendingHoles,
+                recentPhotos = recentNotePhotos,
+                onOpenPhoto = { viewingPhoto = it },
                 onToggleChecked = { viewModel.toggleMorning3MinCheck(selectedDate) },
                 onRecheckHole = { viewModel.toggleHoleRechecked(it) },
                 onDeleteHole = { viewModel.deleteBlankHole(it) },
@@ -315,6 +323,13 @@ fun TodayScreen(
                 viewModel.updateBlockDetail(selectedDate, block.id, minutes, memo, completed)
                 editingBlock = null
             }
+        )
+    }
+
+    viewingPhoto?.let { photo ->
+        FullscreenBlankNoteViewerDialog(
+            photo = photo,
+            onDismiss = { viewingPhoto = null }
         )
     }
 }
@@ -487,13 +502,15 @@ private fun CompactHeroCard(
 private fun CompactThreeMinCheckCard(
     checked: Boolean,
     pendingHoles: List<com.studyroutine.app.data.BlankReviewHole>,
+    recentPhotos: List<com.studyroutine.app.data.BlankNotePhoto>,
+    onOpenPhoto: (com.studyroutine.app.data.BlankNotePhoto) -> Unit,
     onToggleChecked: () -> Unit,
     onRecheckHole: (String) -> Unit,
     onDeleteHole: (String) -> Unit,
     onAddHoleClick: () -> Unit
 ) {
-    val shouldStartExpanded = !checked && pendingHoles.isNotEmpty()
-    var expanded by remember(checked, pendingHoles.size) { mutableStateOf(shouldStartExpanded) }
+    val shouldStartExpanded = !checked && (pendingHoles.isNotEmpty() || recentPhotos.isNotEmpty())
+    var expanded by remember(checked, pendingHoles.size, recentPhotos.size) { mutableStateOf(shouldStartExpanded) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -532,10 +549,16 @@ private fun CompactThreeMinCheckCard(
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    val summaryLabel = buildString {
+                        append(if (pendingHoles.isEmpty()) "구멍 0" else "미확인 ${pendingHoles.size}")
+                        if (recentPhotos.isNotEmpty()) append(" · 노트 ${recentPhotos.size}장")
+                    }
                     Text(
-                        text = if (pendingHoles.isEmpty()) "구멍 0개" else "미확인 ${pendingHoles.size}개",
+                        text = summaryLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (pendingHoles.isNotEmpty() && !checked) StudyPalette.MathBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if ((pendingHoles.isNotEmpty() || recentPhotos.isNotEmpty()) && !checked) StudyPalette.MathBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Icon(
@@ -550,13 +573,53 @@ private fun CompactThreeMinCheckCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "어제 백지 복습에서 체크해 둔 구멍, 오늘 인강 듣기 전에 빈 종이에 다시 써봤나요?",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (recentPhotos.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "최근 백지 노트 (${recentPhotos.size}장) · 탭해서 확대",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = StudyPalette.MathBlue
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                recentPhotos.forEach { photo ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(78.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onOpenPhoto(photo) }
+                                    ) {
+                                        BlankNoteThumbnail(
+                                            fileName = photo.fileName,
+                                            maxDim = 240,
+                                            modifier = Modifier
+                                                .size(78.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                        Text(
+                                            text = "${photo.lectureNumber}강 · ${photo.courseTitle}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     pendingHoles.take(4).forEach { hole ->
                         Row(
                             modifier = Modifier

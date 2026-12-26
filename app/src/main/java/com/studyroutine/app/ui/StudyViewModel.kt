@@ -1,11 +1,14 @@
 package com.studyroutine.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.studyroutine.app.data.ActiveTimerState
 import com.studyroutine.app.data.AlarmSettings
 import com.studyroutine.app.data.AppState
+import com.studyroutine.app.data.BlankNoteImageStore
+import com.studyroutine.app.data.BlankNotePhoto
 import com.studyroutine.app.data.BlankReviewHole
 import com.studyroutine.app.data.BlockKind
 import com.studyroutine.app.data.BlockProgress
@@ -31,6 +34,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -717,6 +722,101 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = imported
             repository.save(imported)
             rescheduleTodayAlarms(imported)
+        }
+    }
+
+    // ---- Math Blank-Paper Review Note Photos & ZIP Unified Backup ----
+
+    fun addBlankNotePhotosFromUris(
+        courseId: String,
+        courseTitle: String,
+        lectureNumber: Int,
+        stageTag: String,
+        memo: String,
+        uris: List<Uri>
+    ): Result<Int> = runCatching {
+        require(uris.isNotEmpty()) { "선택된 사진이 없습니다." }
+        val app = getApplication<Application>()
+        val now = LocalDateTime.now()
+        val dateIso = now.toLocalDate().toString()
+        val atLabel = now.format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"))
+        val safeLecture = lectureNumber.coerceAtLeast(1)
+        val created = mutableListOf<BlankNotePhoto>()
+
+        for (uri in uris) {
+            val fileName = BlankNoteImageStore.importAndCompress(app, uri).getOrThrow()
+            created.add(
+                BlankNotePhoto(
+                    courseId = courseId,
+                    courseTitle = courseTitle,
+                    lectureNumber = safeLecture,
+                    stageTag = stageTag,
+                    fileName = fileName,
+                    memo = memo.trim(),
+                    createdDateIso = dateIso,
+                    createdAtLabel = atLabel
+                )
+            )
+        }
+
+        if (created.isNotEmpty()) {
+            updateState { current ->
+                current.copy(blankNotePhotos = created + current.blankNotePhotos)
+            }
+        }
+        created.size
+    }
+
+    fun deleteBlankNotePhoto(photoId: String) {
+        val target = _state.value.blankNotePhotos.firstOrNull { it.id == photoId } ?: return
+        BlankNoteImageStore.deleteImage(getApplication(), target.fileName)
+        updateState { current ->
+            current.copy(blankNotePhotos = current.blankNotePhotos.filterNot { it.id == photoId })
+        }
+    }
+
+    fun updateBlankNotePhotoMeta(photoId: String, lectureNumber: Int, stageTag: String, memo: String) {
+        val safeLecture = lectureNumber.coerceAtLeast(1)
+        updateState { current ->
+            current.copy(
+                blankNotePhotos = current.blankNotePhotos.map { p ->
+                    if (p.id == photoId) p.copy(
+                        lectureNumber = safeLecture,
+                        stageTag = stageTag,
+                        memo = memo.trim()
+                    ) else p
+                }
+            )
+        }
+    }
+
+    fun recentBlankNotePhotos(beforeOrOnDate: LocalDate, limit: Int = 6): List<BlankNotePhoto> {
+        val cutoff = beforeOrOnDate.toString()
+        val all = _state.value.blankNotePhotos
+        val prior = all.filter { it.createdDateIso <= cutoff }
+        return (if (prior.isNotEmpty()) prior else all).take(limit)
+    }
+
+    fun blankNoteStorageSummary(): Pair<Int, String> {
+        val count = _state.value.blankNotePhotos.size
+        val bytes = BlankNoteImageStore.totalStorageBytes(getApplication())
+        return count to BlankNoteImageStore.formatStorageSize(bytes)
+    }
+
+    fun exportZipBackup(outputStream: OutputStream): Result<Int> = runCatching {
+        val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        updateState { it.copy(lastBackupAtIso = nowLabel) }
+        val notesDir = BlankNoteImageStore.notesDir(getApplication())
+        StudyRepository.exportZipToStream(_state.value, notesDir, outputStream)
+    }
+
+    fun importZipBackup(inputStream: InputStream): Result<Int> {
+        val notesDir = BlankNoteImageStore.notesDir(getApplication())
+        return StudyRepository.importZipFromStream(inputStream, notesDir).map { (imported, photoCount) ->
+            _state.value = imported
+            repository.save(imported)
+            rescheduleTodayAlarms(imported)
+            photoCount
         }
     }
 

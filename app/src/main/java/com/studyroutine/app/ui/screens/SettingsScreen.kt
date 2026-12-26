@@ -133,6 +133,40 @@ fun SettingsScreen(
         }
     }
 
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            val res = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    viewModel.exportZipBackup(out).getOrThrow()
+                } ?: error("파일을 쓸 수 없습니다.")
+            }
+            res.onSuccess { photoCount ->
+                onShowMessage("통합 ZIP 백업 완료 (백지 노트 사진 ${photoCount}장 포함)")
+            }.onFailure {
+                onShowMessage("ZIP 백업 실패: ${it.message}")
+            }
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val res = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    viewModel.importZipBackup(input).getOrThrow()
+                } ?: error("ZIP 파일을 읽을 수 없습니다.")
+            }
+            res.onSuccess { photoCount ->
+                onShowMessage("통합 ZIP 복원 완료 (백지 노트 사진 ${photoCount}장 복원)")
+            }.onFailure {
+                onShowMessage("ZIP 복원 실패: ${it.message}")
+            }
+        }
+    }
+
     var showPasteDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -365,8 +399,11 @@ fun SettingsScreen(
             }
         }
 
-        // Backup & Restore Card with Last Backup Timestamp
+        // Backup & Restore Card with Last Backup Timestamp & Photo ZIP Backup
         item {
+            val (photoCount, storageSize) = remember(state.blankNotePhotos.size) {
+                viewModel.blankNoteStorageSummary()
+            }
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -382,14 +419,14 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "모든 기록은 기기 내 단일 JSON으로 안전하게 저장됩니다.",
+                    text = "플래너 + 보카마스터 기록을 백업합니다. 백지 노트 사진(${photoCount}장 · $storageSize)까지 함께 옮기려면 통합 ZIP 백업을 사용하세요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { exportFileLauncher.launch("study_routine_backup_${today}.json") },
+                        onClick = { exportZipLauncher.launch("study_routine_full_backup_${today}.zip") },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 44.dp),
@@ -397,7 +434,30 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("파일 백업", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text("ZIP 통합 백업", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    OutlinedButton(
+                        onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ZIP 복원", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { exportFileLauncher.launch("study_routine_backup_${today}.json") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("JSON 백업", style = MaterialTheme.typography.bodySmall)
                     }
                     OutlinedButton(
                         onClick = { importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -406,9 +466,7 @@ fun SettingsScreen(
                             .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("파일 복원", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text("JSON 복원", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
